@@ -347,6 +347,14 @@ You may not use this file except in compliance with the License.
 
 ---
 
+## 🧭 Studies and designs
+
+- [Study of zenhosta/9drive](docs/REVERSE_ENGINEERING_9DRIVE.md): behaviour and design, from reading its code. No code or assets were copied.
+- [Gap analysis](docs/GAP_ANALYSIS_9DRIVE.md): includes where NexusCloud did not meet a storage contract test run locally against MinIO. Parts of this README that the code does not yet match are listed there.
+- [Services design](docs/NEXUS_SERVICES_DESIGN.md): a proposal for deploying containers. Not built.
+
+---
+
 ## 📅 Recent Updates / Changes Done So Far
 
 We are actively hardening the infrastructure and preparing for a secure, stable production release. Here is a summary of the recent work completed across the stack:
