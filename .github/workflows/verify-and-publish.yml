@@ -46,6 +46,8 @@ jobs:
             --output-file "$RUNNER_TEMP/requirements-audit.txt" >/dev/null
           uvx pip-audit==2.10.1 --no-deps --progress-spinner off \
             -r "$RUNNER_TEMP/requirements-audit.txt"
+      - name: Lint
+        run: uvx ruff@0.15.0 check .
       - name: Test API
         env:
           TEST_DATABASE_URL: postgresql+asyncpg://postgres:pg@localhost:5432/postgres

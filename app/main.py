@@ -10,7 +10,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
-from sqlalchemy import select, text
+from sqlalchemy import text
 
 from app.api.v1.routes import api_keys, auth, connections, files, quota, striped
 from app.core.config import settings

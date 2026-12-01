@@ -32,14 +32,12 @@ Coedit (branch `nexus-integration`, `docs/NEXUSCLOUD_CONTRACT.md`).
 | Retry of a failed delete | While the provider was down, delete returned 502. The retry got 404, which a client reads as "already gone", **but the object was still there** and still counted in quota. One manual cleanup pass removed it (scheduled every 5 minutes) | **Fixed on `nexus-hardening`:** DELETE on a `deleting` file retries; 204 means gone. A report-only orphan sweeper was added |
 | Next provider when one is broken | The router chose a connection whose bucket was gone, issued a URL anyway, and the PUT got 404. Nothing tried the healthy connection, and a new request has no way to exclude the broken one | **Added on `nexus-hardening`:** connection health with backoff; the next upload goes to a healthy connection once the failure is seen or reported |
 
-## Also noticed while reading NexusCloud
+## README claims the code did not back (rewritten on `nexus-hardening`)
 
-| Observation | Why it matters |
-|---|---|
-| README says "one account per provider enforced"; I saw no such check in the connection route or models | Claim to fix or build |
-| README says "Scoped IAM only, no admin keys ever accepted"; the connection check only tests that the bucket is reachable | Same |
-| README says credentials are in HashiCorp Vault; the code encrypts them into the database and I saw no Vault client | Same |
-| README's file routes (`/files/upload`, `/files/{id}/confirm`) differ from the code (`/files/upload-request`, `/files/confirm-upload/{id}`) | Misleads integrators |
+One account per provider, "scoped IAM only", credentials in HashiCorp Vault, the API route list,
+"nightly quota polling", "deploy on push to main", "zero egress", a legal-compliance statement,
+a margin figure, a team-seats plan and a link to a missing contributing file. The README now
+describes what the code does. None of the missing behaviour was built.
 
 ## Suggested order
 
@@ -47,4 +45,4 @@ Coedit (branch `nexus-integration`, `docs/NEXUSCLOUD_CONTRACT.md`).
 2. ~~The delete-retry answer.~~ Fixed on `nexus-hardening`.
 3. ~~Connection health and failover.~~ Added on `nexus-hardening`.
 4. Share records with a chosen, capped expiry.
-5. README corrections.
+5. ~~README corrections.~~ Done on `nexus-hardening`.

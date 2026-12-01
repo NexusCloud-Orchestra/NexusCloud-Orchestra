@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.core.security import digest_token, hash_password, issue_token
+from app.core.security import digest_token, issue_token
 from app.db.models import PasswordReset, RefreshSession, User
 from app.schemas import TokenOut
 

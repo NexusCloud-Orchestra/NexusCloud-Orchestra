@@ -1,6 +1,5 @@
 import asyncio
 import time
-from collections import defaultdict
 
 from fastapi import HTTPException
 from app.core import redis as shared_redis

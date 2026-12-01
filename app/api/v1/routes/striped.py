@@ -12,7 +12,7 @@ from app.core.security import decrypt_credentials
 from app.db.models import CloudConnection, FileManifest, FileRecord, Quota, User
 from app.db.session import get_db
 from app.schemas import FileOut, SignedChunkOut, StripedChunkOut, StripedManifestOut, StripedUploadIn, StripedUploadOut
-from app.services.catalog import PLANS, PROVIDERS
+from app.services.catalog import PLANS
 from app.services.providers import provider_for
 from app.services.quota import invalidate_quota, quota_usage
 from app.services.striping import eligible_for_striping, manifest_index_hash, place_chunks, validate_manifest

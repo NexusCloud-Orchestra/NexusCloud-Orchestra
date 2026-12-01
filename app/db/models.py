@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import false as sa_false, BigInteger, Boolean, DateTime, ForeignKey, Index, Integer, JSON, LargeBinary, String, Text, Uuid, UniqueConstraint
+from sqlalchemy import false as sa_false, BigInteger, Boolean, DateTime, ForeignKey, Index, Integer, JSON, LargeBinary, String, Uuid, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base

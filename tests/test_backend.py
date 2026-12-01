@@ -11,19 +11,12 @@ os.environ["SECRET_KEY"] = "test-access-secret-0123456789abcdef0123456789"
 os.environ["ENCRYPTION_KEY"] = "test-encryption-secret-0123456789abcdef"
 
 import pytest
-import pytest_asyncio
-import fakeredis.aioredis
 import jwt
-from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.core.config import Settings, settings
 import app.core.redis as redis_module
 from app.core.security import issue_token, parse_token
-from app.db.base import Base
-from app.db.session import get_db
-from app.main import app
 import app.main as main_module
 import app.api.v1.routes.auth as auth_routes
 from app.services.router import Candidate, SmartRouter
