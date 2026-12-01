@@ -59,6 +59,28 @@ byte cap on a fresh stack, the guard refused correctly (400), but **Coedit raise
 `"free_tier_cap"` to `_NO_ROOM` in Coedit's `backend/app/services/nexuscloud.py` made the case pass
 in the scratch copy. Coedit itself was not changed.
 
+## Later changes: placement and self-hosted limits
+
+2026-12-01, after the runs above (same machine, MinIO again, no cloud account).
+
+- **Placement.** The runs above ranked by free headroom whether or not the guard was on. Now the
+  guard-off order is again that of `nexus-hardening`: its router and striping and the new code gave
+  identical output on 40,000 seeded cases (2,804 routing cases with tied scores). Headroom ranking,
+  with listed R2, B2 and GCS first, applies only with the guard on. One earlier test, which expected
+  headroom to win with the guard off, was removed; `tests/test_placement.py` covers both modes.
+- **`FREE_PLAN_MAX_CONNECTIONS` and `FREE_PLAN_MAX_BYTES`** were added (`tests/test_plan_limits.py`).
+
+| Run | At `e6b4e57` | After these changes |
+|---|---|---|
+| Backend, SQLite | 192 passed, 12 skipped | 220 passed, 12 skipped |
+| Backend, PostgreSQL with MinIO | 204 passed | 232 passed |
+| ruff, frontend lint, unit tests (16), stripe check, build | pass | pass |
+| `alembic upgrade head` and `check` on PostgreSQL; SQLite up, down to 0008, up | pass | pass |
+
+The Coedit cases were not run again after these changes. On 2026-12-01, `pip-audit` (`dnspython`,
+`pyasn1`) and `npm audit` (`react-router`) reported advisories for the locked versions; `dev`'s
+lock files gave the same counts.
+
 ## Not verified without real clouds
 
 - That R2 or B2 accept these requests and signed URLs at all.
