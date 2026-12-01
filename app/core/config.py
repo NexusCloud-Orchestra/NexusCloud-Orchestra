@@ -40,6 +40,10 @@ class Settings(BaseSettings):
     # How long a failing connection is left out of new uploads; doubles per failure up to the maximum.
     CONNECTION_BACKOFF_SECONDS: int = Field(default=30, ge=1)
     CONNECTION_BACKOFF_MAX_SECONDS: int = Field(default=900, ge=1)
+    # Free-tier guard: path to the limits file. Empty means no guard.
+    BACKEND_LIMITS_FILE: str = ""
+    # Comma-separated user ids that may read the operator endpoints. Empty means nobody.
+    ADMIN_USER_IDS: str = ""
     LOCAL_STORAGE_ENABLED: bool = False
     LOCAL_STORAGE_PATH: str = "storage"
     RESET_TOKEN_TTL_MINUTES: int = 30
@@ -70,6 +74,9 @@ class Settings(BaseSettings):
     def assert_safe(self) -> None:
         # Validate in every environment: a typo would otherwise only surface on the first proxied request.
         parse_trusted_proxies(self.TRUSTED_PROXIES)
+        if self.BACKEND_LIMITS_FILE:
+            from app.services.guard import load_config  # guard reads these settings
+            load_config(self.BACKEND_LIMITS_FILE)
         if self.production:
             if len(self.SECRET_KEY) < 32 or len(self.ENCRYPTION_KEY) < 32:
                 raise ValueError("Production requires strong SECRET_KEY and ENCRYPTION_KEY")

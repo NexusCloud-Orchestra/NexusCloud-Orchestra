@@ -1,0 +1,56 @@
+# NexusCloud free-tier guard: limits per backend. TEMPLATE: it does not load until every
+# CHANGE_ME value is replaced. Copy it, edit the copy, and set BACKEND_LIMITS_FILE to its path
+# for the API, the worker and beat. A change needs a restart.
+#
+# FIGURES IN THE COMMENTS ARE DATED 2026-12-01. Providers change their limits, and your account
+# may have other terms. Read the provider's current page before you choose a number.
+#
+# Everything the guard counts is an estimate from NexusCloud's own bookkeeping. It does not see
+# other use of the same account, and no provider is asked what it has counted. Use a margin that
+# allows for that. A cap is `limit - margin`; both must be above 0.
+#
+# A cap applies to one cloud account: all connections with the same account share it. The account
+# is told apart by the R2 account_id, or for B2 by the application key id. Two B2 keys of one
+# account therefore get a cap each: use one key per B2 account.
+#
+# Byte values are plain bytes. The provider pages say "GB" without saying whether that is
+# 1,000,000,000 or 1,073,741,824 bytes; the smaller reading (10 GB = 10000000000) is the safe one.
+
+# What happens to a provider with no [backends.*] table below:
+#   "refuse"  no new uploads go there
+#   "allow"   it is used without any cap from this guard
+unlisted_providers = "refuse"
+
+# Cloudflare R2, Standard storage. https://developers.cloudflare.com/r2/pricing/ (2026-12-01)
+#   Free each month: storage 10 GB-month; Class A operations 1 million; Class B 10 million.
+#   Class A includes PutObject and ListObjects. Class B includes HeadObject, HeadBucket and
+#   GetObject. DeleteObject and egress are free. Infrequent Access has no free tier.
+#   Storage is billed on the average of each day's peak; the guard caps bytes held right now.
+[backends.r2]
+stored_bytes = { limit = "CHANGE_ME_LIMIT", margin = "CHANGE_ME_MARGIN" }
+write_ops_per_month = { limit = "CHANGE_ME_LIMIT", margin = "CHANGE_ME_MARGIN" }
+read_ops_per_month = { limit = "CHANGE_ME_LIMIT", margin = "CHANGE_ME_MARGIN" }
+
+# Backblaze B2, pay as you go. https://www.backblaze.com/cloud-storage/pricing and
+# https://www.backblaze.com/cloud-storage/transaction-pricing (2026-12-01)
+#   Free: the first 10 GB of storage. Class A, B and C API calls are listed as free, with no
+#   count, which is why the operation caps below say "unlimited". Only Class D calls (outbound
+#   event notifications, which NexusCloud does not make) are counted: 2,500 a day free.
+#   Download is free up to 3 times the average stored; NexusCloud does not count bytes downloaded.
+#   Not checked: limits that an account without a payment method may have. If yours has operation
+#   limits, replace "unlimited" with { limit = N, margin = M }. These counters are per month; a
+#   daily limit cannot be expressed.
+[backends.b2]
+stored_bytes = { limit = "CHANGE_ME_LIMIT", margin = "CHANGE_ME_MARGIN" }
+write_ops_per_month = "unlimited"
+read_ops_per_month = "unlimited"
+
+# Connections are made through the API, not in this file. For these two providers, with
+# placeholder values:
+#   R2: {"provider": "r2", "bucket_name": "YOUR_BUCKET", "display_name": "R2",
+#        "credentials": {"account_id": "YOUR_32_HEX_ACCOUNT_ID",
+#                        "aws_access_key_id": "YOUR_KEY_ID", "aws_secret_access_key": "YOUR_SECRET"}}
+#       endpoint used: https://<account_id>.r2.cloudflarestorage.com
+#   B2: {"provider": "b2", "bucket_name": "YOUR_BUCKET", "region": "YOUR_REGION", "display_name": "B2",
+#        "credentials": {"aws_access_key_id": "YOUR_KEY_ID", "aws_secret_access_key": "YOUR_APPLICATION_KEY"}}
+#       endpoint used: https://s3.<region>.backblazeb2.com
