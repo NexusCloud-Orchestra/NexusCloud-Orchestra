@@ -140,6 +140,8 @@ For download, call `/files/download/{id}` and navigate to or fetch `download_url
 
 `QuotaSummary` also carries `total_reserved_bytes` (pending upload reservations), `plan` and `plan_limit_bytes` (`null` when the plan has no byte cap).
 
+**Every limit and free-space figure is an estimate.** The reply says so: `estimated: true` and `basis`. `route-preview` and `/providers` carry `estimated: true` too. Where the provider code can list (AWS, R2, B2, IBM), a worker task every 6 hours adds up the objects under the user's own prefix. Each `by_connection` entry then has `measured_used_bytes`, `unrecorded_bytes` (measured minus recorded at that moment) and `last_reconciled_at`; all three are `null` before the first measurement and for Azure, GCS and Oracle. A failed measurement keeps the earlier one, so read the timestamp. The measurement does not change the estimate: it cannot see other data in the bucket, and no provider reports the rest of a free tier.
+
 The connection capacity figures are provider free-tier estimates, not live cloud billing balances. Pending uploads reserve capacity. A plan may lower the total usable limit below the sum of connected clouds.
 
 ### Failover and connection health

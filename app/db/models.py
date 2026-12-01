@@ -54,6 +54,10 @@ class CloudConnection(Base):
     failure_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     unhealthy_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_error_code: Mapped[str | None] = mapped_column(String(40))
+    # Last measurement by app.services.reconcile; the recorded figure is NexusCloud's own at that moment.
+    measured_used_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    measured_recorded_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    measured_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
     @property

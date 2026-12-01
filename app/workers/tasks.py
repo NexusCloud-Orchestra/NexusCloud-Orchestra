@@ -13,6 +13,7 @@ from app.db.models import (
 )
 from app.services.providers import provider_for
 from app.services.quota import invalidate_quota
+from app.services.reconcile import reconcile_usage
 from app.services.sweeper import sweep
 from app.workers.celery_app import celery_app
 from app.workers.db import worker_session
@@ -187,3 +188,13 @@ async def _sweep_orphans():
 @celery_app.task(name="app.workers.tasks.sweep_orphaned_objects")
 def sweep_orphaned_objects():
     return run_task(_sweep_orphans)
+
+
+async def _reconcile_usage():
+    return asdict(await reconcile_usage(worker_session))
+
+
+@celery_app.task(name="app.workers.tasks.reconcile_provider_usage")
+def reconcile_provider_usage():
+    return run_task(_reconcile_usage)
+

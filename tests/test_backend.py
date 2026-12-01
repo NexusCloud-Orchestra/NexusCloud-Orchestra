@@ -85,7 +85,7 @@ async def test_quota_summary_recovers_from_invalid_cache(client):
     user_id = (await client.get("/api/v1/auth/me", headers=headers)).json()["id"]
     redis = redis_module.get_redis()
     for malformed in ("not json", '{"by_connection": []}'):
-        await redis.set(f"quota:{user_id}", malformed)
+        await redis.set(f"quota:v2:{user_id}", malformed)
         response = await client.get("/api/v1/quota/summary", headers=headers)
         assert response.status_code == 200, response.text
         assert response.json()["total_used_bytes"] == 0

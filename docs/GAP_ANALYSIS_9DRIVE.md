@@ -11,7 +11,7 @@ Coedit (branch `nexus-integration`, `docs/NEXUSCLOUD_CONTRACT.md`).
 | Sharing | **None**; download URL fixed at 3600 s | Share records with revoke and a list of active links | Links with no expiry; tokens stored in clear; making the cloud object public |
 | Routing | One weighted score; no retry | A user-selectable policy (priority order, round-robin) and a pinned destination | An unlocked counter; per-request-only reservations (ours are in the database) |
 | Failover | **Added on `nexus-hardening`:** unhealthy connections are skipped, with backoff | Nothing: 9Drive has none either | |
-| Quota | **Estimate**: free-tier size minus our own records | Optional per-connection sync with "last synced" and last error; a user-set limit for paid buckets | Listing a whole bucket inside a request; counting unknown limits as unlimited |
+| Quota | **Estimate**, now labelled as one; on `nexus-hardening` a worker also measures the user's own prefix on S3-compatible providers | A last error per connection for the measurement; a user-set limit for paid buckets | Listing a whole bucket inside a request; counting unknown limits as unlimited |
 | Providers | 7 object-storage providers | Nothing now. A generic S3-compatible type would be a separate design with its own security review | |
 | Google Drive | None | Only if wanted: narrowest scope (`drive.file` is the first to try) | Full `drive` scope |
 | Organising | Flat file list | Folders; trash with restore | |

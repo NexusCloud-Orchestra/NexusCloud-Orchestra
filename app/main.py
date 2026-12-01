@@ -172,7 +172,7 @@ async def readyz():
 @app.get("/api/v1/providers")
 async def providers():
     return [
-        {"name": spec.name, "free_bytes": spec.free_bytes, "inverse_egress": spec.inverse_egress, "permanent": spec.permanent}
+        {"name": spec.name, "estimated": True, "free_bytes": spec.free_bytes, "inverse_egress": spec.inverse_egress, "permanent": spec.permanent}
         for spec in PROVIDERS.values()
     ]
 

@@ -284,6 +284,7 @@ class RouteCandidateOut(BaseModel):
 
 class RoutePreviewOut(BaseModel):
     size_bytes: int
+    estimated: bool = Field(default=True, description="Free space and ranking use estimates.")
     selected_connection_id: UUID | None
     blocked_reason: Literal["no_connections", "plan_limit", "no_single_cloud", "insufficient_quota", "no_healthy_connection"] | None
     message: str | None
@@ -295,17 +296,22 @@ class QuotaConnectionOut(BaseModel):
     connection_id: UUID
     provider: str
     display_name: str
-    used_bytes: int
+    used_bytes: int = Field(description="Bytes NexusCloud's records hold on this connection.")
     reserved_bytes: int
-    limit_bytes: int
-    free_bytes: int
+    limit_bytes: int = Field(description="Estimate: the provider's published free-tier size, not a figure from the account.")
+    free_bytes: int = Field(description="Estimate: limit_bytes minus NexusCloud's records and reservations.")
+    measured_used_bytes: int | None = Field(default=None, description="Last measured size of this user's objects on the provider. Empty if never measured.")
+    unrecorded_bytes: int | None = Field(default=None, description="measured_used_bytes minus what the records said at that moment.")
+    last_reconciled_at: datetime | None = None
 
 
 class QuotaSummaryOut(BaseModel):
-    total_used_bytes: int
-    total_free_bytes: int
-    total_limit_bytes: int
-    usage_percentage: float
+    estimated: bool = Field(default=True, description="Always true: limits and free space are not read from any provider.")
+    basis: str = ""
+    total_used_bytes: int = Field(description="From NexusCloud's records.")
+    total_free_bytes: int = Field(description="Estimate.")
+    total_limit_bytes: int = Field(description="Estimate: published free-tier sizes, capped by the plan.")
+    usage_percentage: float = Field(description="Estimate: used over the estimated limit.")
     total_reserved_bytes: int = 0
     plan: str | None = None
     plan_limit_bytes: int | None = None
