@@ -77,7 +77,7 @@ Everything else, including connections, account routes, key management and the s
 }
 ```
 
-`Connection`: `{id,provider,display_name,bucket_name,region,is_active,created_at}`. Credentials are never returned. Provider values: `aws`, `azure`, `gcp`, `r2`, `b2`, `oracle`, `ibm`. Credential forms:
+`Connection`: `{id,provider,display_name,bucket_name,region,is_active,healthy,unhealthy_until,last_error_code,created_at}`. Credentials are never returned. Provider values: `aws`, `azure`, `gcp`, `r2`, `b2`, `oracle`, `ibm`. Credential forms:
 
 | Provider | `credentials` keys | `region` |
 |---|---|---|
@@ -98,7 +98,7 @@ The backend does not accept custom endpoints. Connection creation checks provide
 | POST | `/files/route-preview` | Bearer + `{size_bytes}` | 200 `RoutePreview` (read-only; reserves nothing, issues no URL) |
 | POST | `/files/upload-request` | Bearer + `{original_name,size_bytes,mime_type}` | 200 `UploadTicket` |
 | POST | `/files/confirm-upload/{file_id}` | Bearer | 200 `File` |
-| POST | `/files/cancel-upload/{file_id}` | Bearer | 204; releases a pending reservation; 409 if not pending |
+| POST | `/files/cancel-upload/{file_id}` | Bearer; optional `{reason:"provider_rejected_upload"}` | 204; releases a pending reservation; 409 if not pending |
 | GET | `/files` | Bearer | 200 `File[]` (active only) |
 | GET | `/files/download/{file_id}` | Bearer | 200 `{download_url,expires_in_seconds:3600}` |
 | DELETE | `/files/{file_id}` | Bearer | 204 once the object is gone (also on a repeat); 502 while it may still exist, safe to retry; 404 if unknown, not yours or never uploaded |
@@ -106,7 +106,7 @@ The backend does not accept custom endpoints. Connection creation checks provide
 
 `UploadTicket`: `{file_id,provider,bucket_name,upload_url,expires_at,required_headers,connection_id}`. Upload URL expires in at most 15 minutes. `File`: `{id,original_name,size_bytes,mime_type,status,uploaded_at,connection_id,provider}`.
 
-`RoutePreview`: `{size_bytes,selected_connection_id,blocked_reason,message,weights:{capacity,egress,permanence,fit},candidates:[{connection_id,provider,display_name,free_bytes,eligible,score,components}]}`. It runs the same placement code as `upload-request` against current usage. `blocked_reason` is `null` or one of `no_connections`, `plan_limit`, `no_single_cloud`, `insufficient_quota`; `message` is then the exact text `upload-request` would return with HTTP 400. Candidates are ranked by score (ineligible last). `components` are the weighted contributions and sum to `score`; they are `null` for ineligible candidates. A later `upload-request` can choose differently if usage changes in between. Upload request accepts a file from 1 byte through 5 GiB; filenames cannot contain path separators or control characters.
+`RoutePreview`: `{size_bytes,selected_connection_id,blocked_reason,message,weights:{capacity,egress,permanence,fit},candidates:[{connection_id,provider,display_name,free_bytes,healthy,eligible,score,components}]}`. It runs the same placement code as `upload-request` against current usage. `blocked_reason` is `null` or one of `no_connections`, `plan_limit`, `no_single_cloud`, `insufficient_quota`, `no_healthy_connection`; `message` is then the exact text `upload-request` would return, with HTTP 400, or 503 and `Retry-After` for `no_healthy_connection`. Candidates are ranked by score (ineligible last). `components` are the weighted contributions and sum to `score`; they are `null` for ineligible candidates. A later `upload-request` can choose differently if usage changes in between. Upload request accepts a file from 1 byte through 5 GiB; filenames cannot contain path separators or control characters.
 
 Upload flow:
 
@@ -141,6 +141,14 @@ For download, call `/files/download/{id}` and navigate to or fetch `download_url
 `QuotaSummary` also carries `total_reserved_bytes` (pending upload reservations), `plan` and `plan_limit_bytes` (`null` when the plan has no byte cap).
 
 The connection capacity figures are provider free-tier estimates, not live cloud billing balances. Pending uploads reserve capacity. A plan may lower the total usable limit below the sum of connected clouds.
+
+### Failover and connection health
+
+Uploads go to the best-scoring **healthy** connection that has room. If that one cannot issue an upload URL, the next is tried in the same request.
+
+A presigned URL is made without contacting the provider, so NexusCloud often learns of a broken bucket only afterwards. **If the PUT fails, call `cancel-upload` with `{"reason":"provider_rejected_upload"}` and ask for a new upload**: the failed connection is then left out. A cancel without a reason makes NexusCloud check the connection itself (5 s limit); that check does not catch a fault that affects only writing.
+
+A connection is also marked when a confirm, download-URL or delete call to its provider fails. It is left out of new uploads for 30 s, then 60, 120 and so on up to 900 s, and is then tried again. Only a confirmed upload clears the count. Downloads and deletes are never blocked by it. With one connection, a single failure therefore means 503 for new uploads until the wait ends. Striped uploads skip unhealthy connections but do not mark them.
 
 ## Frontend pages and behaviors
 

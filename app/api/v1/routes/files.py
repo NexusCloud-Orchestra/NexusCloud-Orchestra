@@ -1,3 +1,5 @@
+import asyncio
+import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
@@ -12,8 +14,9 @@ from app.core.security import decrypt_credentials
 from app.db.models import CloudConnection, FileManifest, FileRecord, Quota, User
 from app.db.session import get_db
 from app.schemas import (
-    FileOut, RouteCandidateOut, RouteComponents, RoutePreviewIn, RoutePreviewOut, RouteWeights, UploadIn, UploadOut,
+    CancelUploadIn, FileOut, RouteCandidateOut, RouteComponents, RoutePreviewIn, RoutePreviewOut, RouteWeights, UploadIn, UploadOut,
 )
+from app.services import health
 from app.services.catalog import PLANS, PROVIDERS
 from app.services.providers import LocalProvider, provider_for
 from app.services.quota import invalidate_quota, quota_usage
@@ -22,16 +25,20 @@ from app.services.router import (
 )
 
 router = APIRouter(prefix="/files", tags=["files"])
+logger = logging.getLogger(__name__)
+CHECK_TIMEOUT_SECONDS = 5
 
 BLOCK_NO_CONNECTIONS = "no_connections"
 BLOCK_PLAN_LIMIT = "plan_limit"
 BLOCK_NO_SINGLE_CLOUD = "no_single_cloud"
 BLOCK_INSUFFICIENT = "insufficient_quota"
+BLOCK_NO_HEALTHY = "no_healthy_connection"
 BLOCK_MESSAGES = {
     BLOCK_NO_CONNECTIONS: "Connect a cloud before uploading",
     BLOCK_PLAN_LIMIT: "Plan storage limit exceeded. Upgrade your plan or delete files.",
     BLOCK_NO_SINGLE_CLOUD: "No single cloud has enough free space for this file",
     BLOCK_INSUFFICIENT: "Insufficient connected cloud quota",
+    BLOCK_NO_HEALTHY: "Every connection that could hold this file is failing. Try again shortly.",
 }
 
 
@@ -40,6 +47,8 @@ class Placement:
     evaluations: list[Evaluation]
     selected: Evaluation | None
     blocked: str | None
+    now: datetime
+    retry_after: int | None = None
 
 
 async def _file(db: AsyncSession, user_id: UUID, file_id: UUID, lock: bool = False):
@@ -68,17 +77,27 @@ async def _placement(db: AsyncSession, user: User, size_bytes: int) -> Placement
         consumed = usage.consumed(connection.id)
         candidates.append(Candidate(connection, max(0, PROVIDERS[connection.provider].free_bytes - consumed)))
     router_ = SmartRouter()
-    evaluations = router_.evaluate(candidates, size_bytes)
+    # The routing policy ranks healthy connections only; the others are listed as not eligible.
+    now = health.utcnow()
+    healthy = [c for c in candidates if health.is_healthy(c.connection, now)]
+    waiting = [c for c in candidates if c not in healthy]
+    evaluations = router_.evaluate(healthy, size_bytes) + [Evaluation(c, False) for c in waiting]
     blocked = None
+    retry_after = None
     if not connections:
         blocked = BLOCK_NO_CONNECTIONS
     elif plan_limit is not None and committed + size_bytes > plan_limit:
         blocked = BLOCK_PLAN_LIMIT
     selected = None if blocked else router_.best(evaluations)
     if blocked is None and selected is None:
-        total_free = sum(c.free_bytes for c in candidates)
-        blocked = BLOCK_NO_SINGLE_CLOUD if total_free >= size_bytes else BLOCK_INSUFFICIENT
-    return Placement(evaluations, selected, blocked)
+        fits_later = [c.connection for c in waiting if c.free_bytes >= size_bytes]
+        if fits_later:
+            blocked = BLOCK_NO_HEALTHY
+            retry_after = health.retry_after_seconds(fits_later, now)
+        else:
+            total_free = sum(c.free_bytes for c in candidates)
+            blocked = BLOCK_NO_SINGLE_CLOUD if total_free >= size_bytes else BLOCK_INSUFFICIENT
+    return Placement(evaluations, selected, blocked, now, retry_after)
 
 
 @router.post("/route-preview", response_model=RoutePreviewOut)
@@ -102,6 +121,7 @@ async def route_preview(body: RoutePreviewIn, user: User = Depends(require_scope
                 provider=e.candidate.connection.provider,
                 display_name=e.candidate.connection.display_name,
                 free_bytes=e.candidate.free_bytes,
+                healthy=health.is_healthy(e.candidate.connection, placement.now),
                 eligible=e.eligible,
                 score=round(e.score, 4) if e.score is not None else None,
                 components=RouteComponents(
@@ -120,25 +140,43 @@ async def upload_request(body: UploadIn, request: Request, user: User = Depends(
     user = await db.scalar(select(User).where(User.id == user.id).with_for_update())
     placement = await _placement(db, user, body.size_bytes)
     if placement.selected is None:
+        if placement.blocked == BLOCK_NO_HEALTHY:
+            raise HTTPException(503, BLOCK_MESSAGES[placement.blocked], headers={"Retry-After": str(placement.retry_after)})
         raise HTTPException(400, BLOCK_MESSAGES[placement.blocked])
-    connection = placement.selected.candidate.connection
+    ranked = sorted(
+        (e for e in placement.evaluations if e.eligible),
+        key=lambda e: (e.score, str(e.candidate.connection.id)), reverse=True,
+    )
     file = FileRecord(
-        user_id=user.id, connection_id=connection.id, original_name=body.original_name,
+        user_id=user.id, connection_id=ranked[0].candidate.connection.id, original_name=body.original_name,
         object_key=f"{user.id}/{uuid4()}", size_bytes=body.size_bytes, mime_type=body.mime_type,
         status="pending", upload_expires_at=datetime.now(timezone.utc) + timedelta(minutes=15),
     )
     db.add(file)
     await db.flush()
-    try:
-        url, headers = await provider_for(connection.provider).upload_url(
-            connection, decrypt_credentials(connection.encrypted_creds), file.object_key, file.mime_type, file.id
-        )
-    except Exception:
+    failed: list[UUID] = []
+    for evaluation in ranked:  # best first; if one cannot issue a URL, try the next
+        connection = evaluation.candidate.connection
+        file.connection_id = connection.id
+        try:
+            url, headers = await provider_for(connection.provider).upload_url(
+                connection, decrypt_credentials(connection.encrypted_creds), file.object_key, file.mime_type, file.id
+            )
+            break
+        except Exception as exc:
+            logger.warning("Could not create an upload URL on connection %s (%s)", connection.id, type(exc).__name__)
+            failed.append(connection.id)
+    else:
         await db.rollback()
+        for connection_id in failed:
+            await health.record_failure(db, connection_id, "presign_failed")
         raise HTTPException(502, "Could not create cloud upload URL")
+    await db.flush()
     audit(db, request, user.id, "UPLOAD_REQUEST", str(file.id))
     await db.commit()
     await invalidate_quota(user.id)
+    for connection_id in failed:
+        await health.record_failure(db, connection_id, "presign_failed")
     return UploadOut(
         file_id=file.id, provider=connection.provider, bucket_name=connection.bucket_name,
         upload_url=url, expires_at=file.upload_expires_at, required_headers=headers,
@@ -147,10 +185,10 @@ async def upload_request(body: UploadIn, request: Request, user: User = Depends(
 
 
 @router.post("/cancel-upload/{file_id}", status_code=204)
-async def cancel_upload(file_id: UUID, request: Request, user: User = Depends(require_scope("storage:write")), db: AsyncSession = Depends(get_db)):
+async def cancel_upload(file_id: UUID, request: Request, body: CancelUploadIn | None = None, user: User = Depends(require_scope("storage:write")), db: AsyncSession = Depends(get_db)):
     """Release a pending reservation after a failed or abandoned browser PUT."""
     await db.scalar(select(User).where(User.id == user.id).with_for_update())
-    file, _ = await _file(db, user.id, file_id, True)
+    file, connection = await _file(db, user.id, file_id, True)
     if file.status != "pending":
         raise HTTPException(409, "Only pending uploads can be cancelled")
     # The signed PUT URL stays valid until upload_expires_at, so deleting now could leave a later PUT orphaned.
@@ -159,6 +197,17 @@ async def cancel_upload(file_id: UUID, request: Request, user: User = Depends(re
     audit(db, request, user.id, "UPLOAD_CANCEL", str(file.id))
     await db.commit()
     await invalidate_quota(user.id)
+    if body is not None and body.reason is not None:
+        await health.record_failure(db, connection.id, "upload_rejected")
+    elif health.is_healthy(connection):
+        # A cancel often follows a failed PUT, which NexusCloud cannot see: look for itself.
+        try:
+            await asyncio.wait_for(
+                provider_for(connection.provider).verify_connection(connection, decrypt_credentials(connection.encrypted_creds)),
+                CHECK_TIMEOUT_SECONDS,
+            )
+        except Exception:
+            await health.record_failure(db, connection.id, "check_failed")
 
 
 @router.post("/confirm-upload/{file_id}", response_model=FileOut)
@@ -177,6 +226,7 @@ async def confirm_upload(file_id: UUID, request: Request, user: User = Depends(r
     try:
         exists = await provider.exists(connection, decrypt_credentials(connection.encrypted_creds), file.object_key, file.id)
     except Exception:
+        await health.record_failure(db, connection.id, "verify_failed")
         raise HTTPException(502, "Could not verify cloud upload")
     if not exists:
         raise HTTPException(409, "Upload has not completed")
@@ -184,6 +234,7 @@ async def confirm_upload(file_id: UUID, request: Request, user: User = Depends(r
         try:
             actual_size = await provider.size(connection, decrypt_credentials(connection.encrypted_creds), file.object_key, file.id)
         except Exception:
+            await health.record_failure(db, connection.id, "verify_failed")
             raise HTTPException(502, "Could not verify cloud object size")
         if actual_size != file.size_bytes:
             raise HTTPException(409, "Uploaded size differs from the declared size")
@@ -196,6 +247,7 @@ async def confirm_upload(file_id: UUID, request: Request, user: User = Depends(r
         raise HTTPException(409, "Upload is no longer pending")
     quota = await db.scalar(select(Quota).where(Quota.user_id == user_id).with_for_update())
     quota.used_bytes += file.size_bytes
+    health.record_success(file.connection)
     file.status = "active"
     file.uploaded_at = datetime.now(timezone.utc)
     audit(db, request, user_id, "UPLOAD", str(file.id))
@@ -228,6 +280,9 @@ async def download_file(file_id: UUID, request: Request, user: User = Depends(re
             connection, decrypt_credentials(connection.encrypted_creds), file.object_key, file.id
         )
     except Exception:
+        connection_id = connection.id
+        await db.rollback()
+        await health.record_failure(db, connection_id, "download_url_failed")
         raise HTTPException(502, "Could not create cloud download URL")
     audit(db, request, user.id, "DOWNLOAD", str(file.id))
     await db.commit()
@@ -255,6 +310,7 @@ async def delete_file(file_id: UUID, request: Request, user: User = Depends(requ
             connection, decrypt_credentials(connection.encrypted_creds), file.object_key, file.id
         )
     except Exception:
+        await health.record_failure(db, connection.id, "delete_failed")
         raise HTTPException(502, "Could not delete cloud object; cleanup will retry")
     await db.scalar(select(User).where(User.id == user.id).with_for_update())
     file = await db.scalar(

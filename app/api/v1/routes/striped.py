@@ -67,7 +67,7 @@ async def request_striped_upload(
     connections = (await db.scalars(select(CloudConnection).where(
         CloudConnection.user_id == user.id, CloudConnection.is_active.is_(True)
     ).order_by(CloudConnection.created_at))).all()
-    connections = [connection for connection in connections if eligible_for_striping(connection)]
+    connections = [connection for connection in connections if eligible_for_striping(connection) and connection.healthy]
     if len({connection.provider for connection in connections}) < 2:
         raise HTTPException(400, "Striping needs two permanent-tier providers (R2, B2, GCS, Oracle, IBM)")
     usage = await quota_usage(db, user.id)

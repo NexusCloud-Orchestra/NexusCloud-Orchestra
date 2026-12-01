@@ -10,7 +10,7 @@ Coedit (branch `nexus-integration`, `docs/NEXUSCLOUD_CONTRACT.md`).
 | Machine access | **API keys** (added on `nexus-hardening`): hashed, shown once, scoped, expiring, revocable, rate-limited, audited | A per-key size limit | One unlimited key scope without limits |
 | Sharing | **None**; download URL fixed at 3600 s | Share records with revoke and a list of active links | Links with no expiry; tokens stored in clear; making the cloud object public |
 | Routing | One weighted score; no retry | A user-selectable policy (priority order, round-robin) and a pinned destination | An unlocked counter; per-request-only reservations (ours are in the database) |
-| Failover | **None.** A broken chosen provider fails the upload | Nothing: 9Drive has none either. Design our own: mark a connection unhealthy, let upload-request exclude it | |
+| Failover | **Added on `nexus-hardening`:** unhealthy connections are skipped, with backoff | Nothing: 9Drive has none either | |
 | Quota | **Estimate**: free-tier size minus our own records | Optional per-connection sync with "last synced" and last error; a user-set limit for paid buckets | Listing a whole bucket inside a request; counting unknown limits as unlimited |
 | Providers | 7 object-storage providers | Nothing now. A generic S3-compatible type would be a separate design with its own security review | |
 | Google Drive | None | Only if wanted: narrowest scope (`drive.file` is the first to try) | Full `drive` scope |
@@ -30,7 +30,7 @@ Coedit (branch `nexus-integration`, `docs/NEXUSCLOUD_CONTRACT.md`).
 | Empty file | Refused (`size_bytes` must be above 0). The client refuses before calling | Allow zero bytes |
 | Short-lived share link | Cannot be asked for: the download URL lasts 3600 s | An `expires_in` parameter with a maximum, then real share records |
 | Retry of a failed delete | While the provider was down, delete returned 502. The retry got 404, which a client reads as "already gone", **but the object was still there** and still counted in quota. One manual cleanup pass removed it (scheduled every 5 minutes) | **Fixed on `nexus-hardening`:** DELETE on a `deleting` file retries; 204 means gone. A report-only orphan sweeper was added |
-| Next provider when one is broken | The router chose a connection whose bucket was gone, issued a URL anyway, and the PUT got 404. Nothing tried the healthy connection, and a new request has no way to exclude the broken one | Connection health, or an exclude list on upload-request |
+| Next provider when one is broken | The router chose a connection whose bucket was gone, issued a URL anyway, and the PUT got 404. Nothing tried the healthy connection, and a new request has no way to exclude the broken one | **Added on `nexus-hardening`:** connection health with backoff; the next upload goes to a healthy connection once the failure is seen or reported |
 
 ## Also noticed while reading NexusCloud
 
@@ -45,6 +45,6 @@ Coedit (branch `nexus-integration`, `docs/NEXUSCLOUD_CONTRACT.md`).
 
 1. ~~Service credentials (scoped API keys).~~ Added on `nexus-hardening`.
 2. ~~The delete-retry answer.~~ Fixed on `nexus-hardening`.
-3. Connection health and failover.
+3. ~~Connection health and failover.~~ Added on `nexus-hardening`.
 4. Share records with a chosen, capped expiry.
 5. README corrections.

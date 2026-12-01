@@ -116,6 +116,9 @@ class ConnectionOut(BaseModel):
     bucket_name: str
     region: str | None
     is_active: bool
+    healthy: bool = True
+    unhealthy_until: datetime | None = None
+    last_error_code: str | None = None
     created_at: datetime
 
 
@@ -130,6 +133,11 @@ class UploadIn(BaseModel):
         if "/" in value or "\\" in value or any(ord(c) < 32 for c in value):
             raise ValueError("Filename may not contain paths or control characters")
         return value
+
+
+class CancelUploadIn(BaseModel):
+    # Say this when the provider refused or failed the PUT, so the next upload goes elsewhere.
+    reason: Literal["provider_rejected_upload"] | None = None
 
 
 class UploadOut(BaseModel):
@@ -268,6 +276,7 @@ class RouteCandidateOut(BaseModel):
     provider: str
     display_name: str
     free_bytes: int
+    healthy: bool = True
     eligible: bool
     score: float | None
     components: RouteComponents | None
@@ -276,7 +285,7 @@ class RouteCandidateOut(BaseModel):
 class RoutePreviewOut(BaseModel):
     size_bytes: int
     selected_connection_id: UUID | None
-    blocked_reason: Literal["no_connections", "plan_limit", "no_single_cloud", "insufficient_quota"] | None
+    blocked_reason: Literal["no_connections", "plan_limit", "no_single_cloud", "insufficient_quota", "no_healthy_connection"] | None
     message: str | None
     weights: RouteWeights
     candidates: list[RouteCandidateOut]

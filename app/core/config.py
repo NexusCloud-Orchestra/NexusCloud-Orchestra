@@ -37,6 +37,9 @@ class Settings(BaseSettings):
     # The orphan sweeper only reports unless this is set. Leave it off after restoring a database backup.
     ORPHAN_SWEEP_DELETE: bool = False
     ORPHAN_MIN_AGE_MINUTES: int = Field(default=60, ge=60)
+    # How long a failing connection is left out of new uploads; doubles per failure up to the maximum.
+    CONNECTION_BACKOFF_SECONDS: int = Field(default=30, ge=1)
+    CONNECTION_BACKOFF_MAX_SECONDS: int = Field(default=900, ge=1)
     LOCAL_STORAGE_ENABLED: bool = False
     LOCAL_STORAGE_PATH: str = "storage"
     RESET_TOKEN_TTL_MINUTES: int = 30

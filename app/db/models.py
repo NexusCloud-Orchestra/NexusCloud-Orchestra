@@ -50,7 +50,17 @@ class CloudConnection(Base):
     region: Mapped[str | None] = mapped_column(String(100))
     encrypted_creds: Mapped[bytes | None] = mapped_column(LargeBinary)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Health, kept by app.services.health.
+    failure_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    unhealthy_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error_code: Mapped[str | None] = mapped_column(String(40))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+    @property
+    def healthy(self) -> bool:
+        from app.services.health import is_healthy
+        return is_healthy(self)
+
     files: Mapped[list[FileRecord]] = relationship(back_populates="connection")
 
 
