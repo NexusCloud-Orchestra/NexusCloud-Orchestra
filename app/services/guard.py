@@ -313,10 +313,11 @@ async def record(db, connection, writes: int = 0, reads: int = 0) -> None:
 
 
 async def record_in(session_factory, connection, writes: int = 0, reads: int = 0) -> None:
-    """`record` for background work, which has no session open."""
-    if current_config() is None:
-        return
+    """`record` for background work, which has no session open. It never raises, not even for a
+    broken limits file."""
     try:
+        if current_config() is None:
+            return
         async with session_factory() as db:
             await record(db, connection, writes, reads)
     except Exception as exc:

@@ -8,6 +8,7 @@ import app.services.guard as guard
 import app.services.reconcile as reconcile
 import app.services.sweeper as sweeper
 import app.workers.tasks as worker_tasks
+from app.core.config import settings
 from app.db.models import CloudConnection, FileRecord
 from tests.guard_helpers import Clock, ask, connect, limits, login, ops
 from tests.test_sweeper import Bucket, account, record, run
@@ -93,3 +94,14 @@ async def test_cleanup_counts_its_check_and_runs_past_the_caps(client, tmp_path,
         status = (await db.get(FileRecord, uuid.UUID(ticket["file_id"]))).status
     assert status in ("cancelled", "expired")
     assert (await ops(client, conn))[1] == before + 1
+
+
+async def test_a_broken_limits_file_does_not_stop_the_sweep(client, bucket, tmp_path, monkeypatch, clock):
+    """The API refuses to start with one; the worker has no such check."""
+    user, _ = await account(client, "brokenfile@example.com")
+    bucket.put("b1", f"{user}/{uuid.uuid4()}")
+    path = tmp_path / "broken.toml"
+    path.write_text("nonsense =")
+    monkeypatch.setattr(settings, "BACKEND_LIMITS_FILE", str(path))
+    report = await run(client, delete=True)
+    assert (report.orphans, report.deleted, report.failed) == (1, 1, 0)

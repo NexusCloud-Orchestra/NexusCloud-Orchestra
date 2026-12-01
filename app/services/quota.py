@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core import redis as shared_redis
 from app.db.models import CloudConnection, FileRecord, User
 from app.schemas import QuotaSummaryOut
+from app.services import guard
 from app.services.catalog import PLANS, PROVIDERS
 
 logger = logging.getLogger(__name__)
@@ -78,7 +79,6 @@ async def quota_summary(db: AsyncSession, user: User) -> dict:
     except Exception:
         logger.warning("Quota cache unavailable")
     connections = (await db.scalars(select(CloudConnection).where(CloudConnection.user_id == user.id, CloudConnection.is_active.is_(True)))).all()
-    from app.services import guard
     caps = await guard.snapshot(db, connections)
     shared: dict = {}  # account -> [free summed over its connections, what its byte cap leaves]
     usage = await quota_usage(db, user.id)
