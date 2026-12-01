@@ -1,6 +1,7 @@
 import ipaddress
 from functools import lru_cache
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -33,6 +34,9 @@ class Settings(BaseSettings):
     ENCRYPTION_KEY: str = ""
     PUBLIC_API_URL: str = "http://localhost:7575"
     CORS_ORIGINS: str = "http://localhost:5173"
+    # The orphan sweeper only reports unless this is set. Leave it off after restoring a database backup.
+    ORPHAN_SWEEP_DELETE: bool = False
+    ORPHAN_MIN_AGE_MINUTES: int = Field(default=60, ge=60)
     LOCAL_STORAGE_ENABLED: bool = False
     LOCAL_STORAGE_PATH: str = "storage"
     RESET_TOKEN_TTL_MINUTES: int = 30

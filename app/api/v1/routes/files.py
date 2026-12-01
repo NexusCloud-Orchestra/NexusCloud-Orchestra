@@ -236,13 +236,17 @@ async def download_file(file_id: UUID, request: Request, user: User = Depends(re
 
 @router.delete("/{file_id}", status_code=204)
 async def delete_file(file_id: UUID, request: Request, user: User = Depends(require_scope("storage:delete")), db: AsyncSession = Depends(get_db)):
+    """204 means the object is gone, so it is safe to retry. While it may still exist: an error."""
     await db.scalar(select(User).where(User.id == user.id).with_for_update())
     file, connection = await _file(db, user.id, file_id, True)
-    if file.status != "active":
+    if file.status == "deleted":
+        return  # Already done; deleted only ever follows a provider delete that succeeded.
+    if file.status not in ("active", "deleting"):
         raise HTTPException(404, "File not found")
-    # Persist delete intent before touching the cloud so a crash or provider failure is retried by the worker.
-    file.status = "deleting"
-    file.upload_expires_at = datetime.now(timezone.utc)
+    if file.status == "active":
+        # Persist delete intent before touching the cloud so a crash or provider failure is retried by the worker.
+        file.status = "deleting"
+        file.upload_expires_at = datetime.now(timezone.utc)
     audit(db, request, user.id, "DELETE", str(file.id))
     await db.commit()
     await invalidate_quota(user.id)

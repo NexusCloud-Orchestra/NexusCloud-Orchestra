@@ -233,14 +233,18 @@ async def chunk_download_url(
     return SignedChunkOut(url=url, expires_in_seconds=3600)
 
 
-async def _remove_striped(
-    manifest_id: UUID, expected: str, final: str, action: str,
-    request: Request, user: User, db: AsyncSession,
-) -> None:
+def _delete_unfinished(manifest: FileManifest) -> bool:
+    """A delete that failed leaves its chunks active; a failed cleanup of a cancelled upload does not."""
+    return manifest.status == "cleanup_failed" and any(chunk.status == "active" for chunk in manifest.chunks)
+
+
+async def _remove_striped(manifest_id: UUID, request: Request, user: User, db: AsyncSession) -> None:
     await db.scalar(select(User).where(User.id == user.id).with_for_update())
     manifest = await _manifest(db, user.id, manifest_id, lock=True)
-    if manifest.status != expected:
-        raise HTTPException(409 if expected == "pending" else 404, "File is not in the required state")
+    if manifest.status == "deleted":
+        return
+    if manifest.status != "active" and not _delete_unfinished(manifest):
+        raise HTTPException(404, "File is not in the required state")
     # Persist cleanup intent before touching clouds so a failed delete can be retried.
     manifest.status = "cleanup_failed"
     manifest.upload_expires_at = datetime.now(timezone.utc) + timedelta(minutes=15)
@@ -262,9 +266,9 @@ async def _remove_striped(
         quota = await db.scalar(select(Quota).where(Quota.user_id == user.id).with_for_update())
         quota.used_bytes = max(0, quota.used_bytes - charged)
     for chunk in manifest.chunks:
-        chunk.status = final
-    manifest.status = final
-    audit(db, request, user.id, action, str(manifest.id))
+        chunk.status = "deleted"
+    manifest.status = "deleted"
+    audit(db, request, user.id, "STRIPED_DELETE", str(manifest.id))
     await db.commit()
     await invalidate_quota(user.id)
 
@@ -294,4 +298,4 @@ async def delete_striped_file(
     manifest_id: UUID, request: Request,
     user: User = Depends(current_user), db: AsyncSession = Depends(get_db),
 ):
-    await _remove_striped(manifest_id, "active", "deleted", "STRIPED_DELETE", request, user, db)
+    await _remove_striped(manifest_id, request, user, db)

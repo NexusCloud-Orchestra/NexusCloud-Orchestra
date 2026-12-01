@@ -22,3 +22,24 @@ Two old root migrations in `alembic/versions` conflict and describe incompatible
 Cloud buckets/containers must allow browser PUT with the provider's `required_headers`. Signed URLs keep file bytes outside the NexusCloud production API. Oracle OCI PARs may require separate lifecycle management depending on bucket policy. The service currently estimates provider free-tier capacity rather than reading billing entitlements, so quotas are admission estimates, not provider-enforced guarantees.
 
 The orchestrator uses its own quota service and tables. The older standalone `quota-engine/` directory is preserved but not invoked by the new API.
+
+## Orphan sweeper
+
+`sweep_orphaned_objects` runs daily from Celery beat. It lists each active S3-compatible connection
+(AWS, R2, B2, IBM) under that user's `{user_id}/` prefix. Azure, GCS and Oracle listing is not
+implemented; they are counted as `unsupported`.
+
+- **Report only by default.** The log line gives counts: orphans and their bytes, active records
+  whose object is `missing`, and connections that `failed` or are `unsupported`.
+- With `ORPHAN_SWEEP_DELETE=true` it deletes an object only if its name has NexusCloud's own shape,
+  no unfinished record has its key, and it is older than `ORPHAN_MIN_AGE_MINUTES` (at least 60).
+- **Do not enable deletion after restoring the database from a backup**, or while two NexusCloud
+  databases use the same buckets and user ids: their files would look like orphans.
+- Objects of deleted accounts and disconnected clouds are never visited: the credentials are erased.
+
+Run it once by hand in the worker container:
+
+```bash
+python -c "from app.workers.tasks import sweep_orphaned_objects as t; print(t())"
+```
+

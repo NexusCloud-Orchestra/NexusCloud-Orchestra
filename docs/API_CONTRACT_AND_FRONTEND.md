@@ -101,7 +101,7 @@ The backend does not accept custom endpoints. Connection creation checks provide
 | POST | `/files/cancel-upload/{file_id}` | Bearer | 204; releases a pending reservation; 409 if not pending |
 | GET | `/files` | Bearer | 200 `File[]` (active only) |
 | GET | `/files/download/{file_id}` | Bearer | 200 `{download_url,expires_in_seconds:3600}` |
-| DELETE | `/files/{file_id}` | Bearer | 204 |
+| DELETE | `/files/{file_id}` | Bearer | 204 once the object is gone (also on a repeat); 502 while it may still exist, safe to retry; 404 if unknown, not yours or never uploaded |
 | GET | `/quota/summary` | Bearer | 200 `QuotaSummary` |
 
 `UploadTicket`: `{file_id,provider,bucket_name,upload_url,expires_at,required_headers,connection_id}`. Upload URL expires in at most 15 minutes. `File`: `{id,original_name,size_bytes,mime_type,status,uploaded_at,connection_id,provider}`.

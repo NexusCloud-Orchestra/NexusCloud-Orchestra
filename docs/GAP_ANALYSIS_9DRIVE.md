@@ -29,7 +29,7 @@ Coedit (branch `nexus-integration`, `docs/NEXUSCLOUD_CONTRACT.md`).
 |---|---|---|
 | Empty file | Refused (`size_bytes` must be above 0). The client refuses before calling | Allow zero bytes |
 | Short-lived share link | Cannot be asked for: the download URL lasts 3600 s | An `expires_in` parameter with a maximum, then real share records |
-| Retry of a failed delete | While the provider was down, delete returned 502. The retry got 404, which a client reads as "already gone", **but the object was still there** and still counted in quota. One manual cleanup pass removed it (scheduled every 5 minutes) | Let DELETE on a `deleting` file retry, or answer 202 or 409, not 404 |
+| Retry of a failed delete | While the provider was down, delete returned 502. The retry got 404, which a client reads as "already gone", **but the object was still there** and still counted in quota. One manual cleanup pass removed it (scheduled every 5 minutes) | **Fixed on `nexus-hardening`:** DELETE on a `deleting` file retries; 204 means gone. A report-only orphan sweeper was added |
 | Next provider when one is broken | The router chose a connection whose bucket was gone, issued a URL anyway, and the PUT got 404. Nothing tried the healthy connection, and a new request has no way to exclude the broken one | Connection health, or an exclude list on upload-request |
 
 ## Also noticed while reading NexusCloud
@@ -44,7 +44,7 @@ Coedit (branch `nexus-integration`, `docs/NEXUSCLOUD_CONTRACT.md`).
 ## Suggested order
 
 1. ~~Service credentials (scoped API keys).~~ Added on `nexus-hardening`.
-2. The delete-retry answer.
+2. ~~The delete-retry answer.~~ Fixed on `nexus-hardening`.
 3. Connection health and failover.
 4. Share records with a chosen, capped expiry.
 5. README corrections.

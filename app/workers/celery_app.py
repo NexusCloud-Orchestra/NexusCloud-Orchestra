@@ -10,6 +10,7 @@ celery_app.conf.update(
     beat_schedule={
         "cleanup-expired-uploads": {"task": "app.workers.tasks.cleanup_expired_uploads", "schedule": 300.0},
         "purge-expired-tokens": {"task": "app.workers.tasks.purge_expired_tokens", "schedule": 3600.0},
+        "sweep-orphaned-objects": {"task": "app.workers.tasks.sweep_orphaned_objects", "schedule": 86400.0},
     },
 )
 

@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 from typing import Awaitable, Callable, TypeVar
 
@@ -12,6 +13,7 @@ from app.db.models import (
 )
 from app.services.providers import provider_for
 from app.services.quota import invalidate_quota
+from app.services.sweeper import sweep
 from app.workers.celery_app import celery_app
 from app.workers.db import worker_session
 
@@ -176,3 +178,12 @@ def purge_expired_tokens():
 @celery_app.task(name="app.workers.tasks.cleanup_expired_uploads")
 def cleanup_expired_uploads():
     return run_task(_cleanup)
+
+
+async def _sweep_orphans():
+    return asdict(await sweep(worker_session))
+
+
+@celery_app.task(name="app.workers.tasks.sweep_orphaned_objects")
+def sweep_orphaned_objects():
+    return run_task(_sweep_orphans)
