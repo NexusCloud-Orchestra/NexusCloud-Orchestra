@@ -78,9 +78,11 @@ async def quota_summary(db: AsyncSession, user: User) -> dict:
     except Exception:
         logger.warning("Quota cache unavailable")
     connections = (await db.scalars(select(CloudConnection).where(CloudConnection.user_id == user.id, CloudConnection.is_active.is_(True)))).all()
+    from app.services import guard
+    caps = await guard.snapshot(db, connections)
+    shared: dict = {}  # account -> [free summed over its connections, what its byte cap leaves]
     usage = await quota_usage(db, user.id)
     by_connection = []
-    available_total = 0
     provider_limit_total = 0
     reserved_total = 0
     for connection in connections:
@@ -89,8 +91,10 @@ async def quota_summary(db: AsyncSession, user: User) -> dict:
         limit = PROVIDERS[connection.provider].free_bytes
         provider_limit_total += limit
         reserved_total += reserved
-        free = max(0, limit - used - reserved)
-        available_total += free
+        free = caps.free_bytes(connection, max(0, limit - used - reserved))
+        left = caps.room(connection).stored
+        account = shared.setdefault(caps.account(connection), [0, left])
+        account[0] += free
         by_connection.append({
             "connection_id": str(connection.id), "provider": connection.provider,
             "display_name": connection.display_name, "used_bytes": used,
@@ -101,6 +105,8 @@ async def quota_summary(db: AsyncSession, user: User) -> dict:
             "last_reconciled_at": None if connection.measured_at is None
             else connection.measured_at.replace(tzinfo=connection.measured_at.tzinfo or timezone.utc).isoformat(),
         })
+    # Connections to one account share its cap, so its room is counted once.
+    available_total = sum(total if left is None else min(total, max(0, left)) for total, left in shared.values())
     plan_limit = PLANS[user.plan].max_bytes
     total_limit = min(provider_limit_total, plan_limit) if plan_limit is not None else provider_limit_total
     used_total = usage.total_active

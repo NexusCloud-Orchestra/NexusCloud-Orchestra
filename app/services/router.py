@@ -31,8 +31,14 @@ class Evaluation:
         return self.capacity + self.egress + self.permanence + self.fit
 
 
+def rank_key(evaluation: Evaluation) -> tuple:
+    """Order of preference among eligible candidates: the most free headroom first. The weighted
+    score decides only between equal headroom. Preview, placement and failover all use this."""
+    return (evaluation.candidate.free_bytes, evaluation.score, str(evaluation.candidate.connection.id))
+
+
 class SmartRouter:
-    """Deterministic weighted placement policy from PRD FR-001."""
+    """Deterministic placement: most free headroom, with the PRD FR-001 score as the tie-break."""
 
     def evaluate(self, candidates: list[Candidate], size_bytes: int) -> list[Evaluation]:
         max_free = max((c.free_bytes for c in candidates if c.free_bytes >= size_bytes), default=0)
@@ -56,7 +62,7 @@ class SmartRouter:
         eligible = [e for e in evaluations if e.eligible]
         if not eligible:
             return None
-        return max(eligible, key=lambda e: (e.score, str(e.candidate.connection.id)))
+        return max(eligible, key=rank_key)
 
     def select(self, candidates: list[Candidate], size_bytes: int) -> Candidate | None:
         chosen = self.best(self.evaluate(candidates, size_bytes))

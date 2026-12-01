@@ -286,7 +286,7 @@ class RoutePreviewOut(BaseModel):
     size_bytes: int
     estimated: bool = Field(default=True, description="Free space and ranking use estimates.")
     selected_connection_id: UUID | None
-    blocked_reason: Literal["no_connections", "plan_limit", "no_single_cloud", "insufficient_quota", "no_healthy_connection"] | None
+    blocked_reason: Literal["no_connections", "plan_limit", "no_single_cloud", "insufficient_quota", "no_healthy_connection", "free_tier_cap"] | None
     message: str | None
     weights: RouteWeights
     candidates: list[RouteCandidateOut]

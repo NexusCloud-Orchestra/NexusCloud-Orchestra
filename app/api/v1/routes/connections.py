@@ -8,6 +8,7 @@ from app.core.security import encrypt_credentials
 from app.db.models import CloudConnection, FileRecord, User
 from app.db.session import get_db
 from app.schemas import ConnectionIn, ConnectionOut
+from app.services import guard
 from app.services.catalog import PLANS
 from app.services.providers import provider_for
 from app.services.quota import BLOCKING_FILE_STATUSES, invalidate_quota
@@ -37,8 +38,11 @@ async def create_connection(body: ConnectionIn, request: Request, user: User = D
         await provider.verify_connection(connection, body.credentials)
     except Exception:
         raise HTTPException(502, "Could not validate cloud credentials and bucket access")
+    if guard.current_config() is not None:
+        connection.backend_key = guard.backend_key(body.provider, body.credentials)
     db.add(connection)
     await db.flush()
+    await guard.add_ops(db, connection, reads=1)  # the HeadBucket check above
     audit(db, request, user.id, "CONNECT", str(connection.id))
     await db.commit()
     await invalidate_quota(user.id)

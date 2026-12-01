@@ -1,5 +1,11 @@
 """Free-tier guard: caps per backend, below the provider's limits.
 
+Stored bytes are not a counter: they are summed from the file records each time, reservations
+included, so a delete or a cleanup frees them. Operations are counted in the database per UTC
+calendar month. An upload is admitted only if its bytes, its one write and the two reads that
+confirm it all fit; they are counted at admission. Other operations are counted as they happen
+and are never refused, so downloads and cleanup keep working past a read cap.
+
 Limits come from the operator's TOML file (BACKEND_LIMITS_FILE; see
 config/backend-limits.example.toml). Without a file there is no guard.
 
@@ -11,12 +17,34 @@ counted, and nothing here sees use of the account from outside NexusCloud.
 """
 import hashlib
 import json
+import logging
 import tomllib
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from functools import lru_cache
 
+from sqlalchemy import func, select
+from sqlalchemy.dialects import postgresql, sqlite
+
 from app.core.config import settings
+from app.core.security import decrypt_credentials
+from app.db.models import BackendLock, BackendUsage, CloudConnection, FileRecord
 from app.services.catalog import PROVIDERS
+
+logger = logging.getLogger(__name__)
+
+# What one single-PUT upload costs: the PUT, then confirm's two HEAD requests.
+UPLOAD_WRITES = 1
+UPLOAD_READS = 2
+
+# Every status whose object may exist at the provider (as quota.BLOCKING_FILE_STATUSES).
+HOLDING_STATUSES = ("active", "pending", "deleting", "cleanup_pending", "cleanup_failed")
+
+STORED = "the stored bytes cap"
+WRITES = "the monthly write operations cap"
+READS = "the monthly read operations cap"
+UNLISTED = "the limits file (provider not listed)"
+_ORDER = (STORED, WRITES, READS, UNLISTED)
 
 CAP_FIELDS = ("stored_bytes", "write_ops_per_month", "read_ops_per_month")
 UNLIMITED = "unlimited"
@@ -108,9 +136,177 @@ def current_config() -> GuardConfig | None:
 def backend_key(provider: str, credentials: dict) -> str:
     """Which account these credentials belong to, as a hash."""
     if provider == "gcp":
-        identity = json.loads(credentials["service_account_json"]).get("project_id", "")
+        identity = json.loads(credentials.get("service_account_json") or "{}").get("project_id", "")
     else:
         identity = str(credentials.get(_ACCOUNT_FIELD[provider], ""))
     if provider == "r2":
         identity = identity.lower()
     return hashlib.sha256(f"{provider}\0{identity}".encode()).hexdigest()
+
+
+# --- counting and admission ---------------------------------------------------------------------
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def period(now: datetime) -> str:
+    """The calendar month, in UTC, that an operation is counted in."""
+    return now.astimezone(timezone.utc).strftime("%Y-%m")
+
+
+def key_of(connection) -> str:
+    return connection.backend_key or backend_key(connection.provider, decrypt_credentials(connection.encrypted_creds))
+
+
+async def _fill_keys(db) -> None:
+    """Connections made before the guard was on have no key yet; their bytes must still count."""
+    rows = (await db.scalars(select(CloudConnection).where(
+        CloudConnection.backend_key.is_(None), CloudConnection.encrypted_creds.is_not(None)
+    ).order_by(CloudConnection.id))).all()
+    for row in rows:
+        row.backend_key = key_of(row)
+    if rows:
+        await db.flush()
+
+
+def _upsert(db, model):
+    dialect = postgresql if db.get_bind().dialect.name == "postgresql" else sqlite
+    return dialect.insert(model)
+
+
+async def lock(db, connections) -> None:
+    """Make admissions for these accounts take turns until this transaction ends.
+
+    Call before `snapshot`, with every account the transaction may write to: they are locked in one
+    fixed order, so two requests cannot wait for each other. This is an UPDATE and not
+    SELECT FOR UPDATE, so SQLite takes its write lock here too.
+    """
+    if current_config() is None:
+        return
+    await _fill_keys(db)
+    for key in sorted({key_of(connection) for connection in connections}):
+        await db.execute(_upsert(db, BackendLock).values(backend_key=key, version=0).on_conflict_do_update(
+            index_elements=[BackendLock.backend_key], set_={"version": BackendLock.version + 1}))
+
+
+async def stored_bytes(db, keys) -> dict[str, int]:
+    """Bytes each account may be holding: the records, plus anything the last measurement found
+    under a user's prefix that the records did not explain."""
+    totals = dict.fromkeys(keys, 0)
+    rows = await db.execute(
+        select(CloudConnection.backend_key, func.sum(FileRecord.size_bytes))
+        .join(FileRecord, FileRecord.connection_id == CloudConnection.id)
+        .where(CloudConnection.backend_key.in_(keys), FileRecord.status.in_(HOLDING_STATUSES))
+        .group_by(CloudConnection.backend_key))
+    for key, amount in rows.all():
+        totals[key] += int(amount)
+    unrecorded: dict[tuple, int] = {}  # two connections of one user may measure the same objects
+    measured = await db.execute(select(
+        CloudConnection.backend_key, CloudConnection.user_id, CloudConnection.bucket_name,
+        CloudConnection.measured_used_bytes - CloudConnection.measured_recorded_bytes,
+    ).where(CloudConnection.backend_key.in_(keys), CloudConnection.is_active.is_(True),
+            CloudConnection.measured_used_bytes.is_not(None)))
+    for key, user_id, bucket, extra in measured.all():
+        place = (key, user_id, bucket)
+        unrecorded[place] = max(unrecorded.get(place, 0), int(extra))
+    for (key, _, _), extra in unrecorded.items():
+        totals[key] += extra
+    return totals
+
+
+async def operation_counts(db, keys, now: datetime) -> dict[str, tuple[int, int]]:
+    rows = await db.execute(select(BackendUsage.backend_key, BackendUsage.write_ops, BackendUsage.read_ops)
+                            .where(BackendUsage.backend_key.in_(keys), BackendUsage.period == period(now)))
+    return {key: (writes, reads) for key, writes, reads in rows.all()}
+
+
+@dataclass(frozen=True)
+class Room:
+    """What is left under each cap of one account; None means unlimited. May be below zero."""
+    stored: int | None
+    writes: int | None
+    reads: int | None
+
+
+class Snapshot:
+    """The caps as they stand now. With no limits file it allows everything."""
+
+    def __init__(self, config: GuardConfig | None, keys: dict, rooms: dict):
+        self._config, self._keys, self._rooms = config, keys, rooms
+
+    def account(self, connection):
+        """What groups connections that share caps."""
+        return self._keys.get(connection.id, connection.id)
+
+    def room(self, connection) -> Room:
+        return self._rooms.get(self._keys.get(connection.id), Room(None, None, None))
+
+    def blocked_by(self, connection, size: int, writes: int = UPLOAD_WRITES, reads: int = UPLOAD_READS) -> tuple[str, ...]:
+        """The caps a write of this cost would pass; empty if it may go ahead."""
+        if self._config is None:
+            return ()
+        if connection.provider not in self._config.backends:
+            return (UNLISTED,) if self._config.refuse_unlisted else ()
+        room = self.room(connection)
+        wanted = ((STORED, room.stored, size), (WRITES, room.writes, writes), (READS, room.reads, reads))
+        return tuple(name for name, left, need in wanted if left is not None and need > left)
+
+    def free_bytes(self, connection, estimate: int) -> int:
+        """Headroom for placement: the catalogue estimate, but never more than the cap leaves."""
+        left = self.room(connection).stored
+        return estimate if left is None else max(0, min(estimate, left))
+
+
+async def snapshot(db, connections, now: datetime | None = None) -> Snapshot:
+    config = current_config()
+    if config is None:
+        return Snapshot(None, {}, {})
+    await _fill_keys(db)
+    keys = {c.id: key_of(c) for c in connections}
+    wanted = set(keys.values())
+    stored = await stored_bytes(db, wanted)
+    counts = await operation_counts(db, wanted, now or utcnow())
+    rooms = {}
+    for connection in connections:
+        limits = config.backends.get(connection.provider)
+        if limits is None:
+            continue
+        key = keys[connection.id]
+        writes, reads = counts.get(key, (0, 0))
+        rooms[key] = Room(*(
+            None if cap is None else cap.cap - used for cap, used in
+            ((limits.stored_bytes, stored[key]), (limits.write_ops, writes), (limits.read_ops, reads))))
+    return Snapshot(config, keys, rooms)
+
+
+def refusal(reasons) -> str:
+    found = set(reasons)  # once: callers pass a generator
+    named = ", ".join(name for name in _ORDER if name in found)
+    return (f"Free-tier guard (estimate): no allowed backend can take this upload without passing {named}. "
+            "Free up space, connect another backend, or wait for the next calendar month for operation caps.")
+
+
+async def add_ops(db, connection, writes: int = 0, reads: int = 0) -> None:
+    """Count operations in the current transaction. Counting never refuses anything."""
+    if current_config() is None:
+        return
+    await db.execute(_upsert(db, BackendUsage).values(
+        backend_key=key_of(connection), period=period(utcnow()), provider=connection.provider,
+        write_ops=writes, read_ops=reads,
+    ).on_conflict_do_update(
+        index_elements=[BackendUsage.backend_key, BackendUsage.period],
+        set_={"write_ops": BackendUsage.write_ops + writes, "read_ops": BackendUsage.read_ops + reads}))
+
+
+async def record(db, connection, writes: int = 0, reads: int = 0) -> None:
+    """Count operations and commit. The caller must hold no uncommitted work in `db`."""
+    if current_config() is None:
+        return
+    try:
+        await add_ops(db, connection, writes, reads)
+        await db.commit()
+    except Exception as exc:
+        # Bookkeeping must not replace the result or error the caller is about to report.
+        await db.rollback()
+        logger.warning("Free-tier guard could not count operations (%s)", type(exc).__name__)

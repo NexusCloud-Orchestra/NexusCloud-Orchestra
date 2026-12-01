@@ -12,7 +12,8 @@ from app.core.security import decrypt_credentials
 from app.db.models import CloudConnection, FileManifest, FileRecord, Quota, User
 from app.db.session import get_db
 from app.schemas import FileOut, SignedChunkOut, StripedChunkOut, StripedManifestOut, StripedUploadIn, StripedUploadOut
-from app.services.catalog import PLANS
+from app.services import guard
+from app.services.catalog import PLANS, PROVIDERS
 from app.services.providers import provider_for
 from app.services.quota import invalidate_quota, quota_usage
 from app.services.striping import eligible_for_striping, manifest_index_hash, place_chunks, validate_manifest
@@ -70,14 +71,33 @@ async def request_striped_upload(
     connections = [connection for connection in connections if eligible_for_striping(connection) and connection.healthy]
     if len({connection.provider for connection in connections}) < 2:
         raise HTTPException(400, "Striping needs two permanent-tier providers (R2, B2, GCS, Oracle, IBM)")
+    await guard.lock(db, connections)
+    caps = await guard.snapshot(db, connections)
     usage = await quota_usage(db, user.id)
     plan_limit = PLANS[user.plan].max_bytes
     if plan_limit is not None and usage.total_active + usage.total_pending + body.size_bytes > plan_limit:
         raise HTTPException(400, "Plan storage limit exceeded")
     occupied = {connection.id: usage.consumed(connection.id) for connection in connections}
-    assignments = place_chunks(connections, occupied, [chunk.size_bytes for chunk in body.chunks])
+    sizes = [chunk.size_bytes for chunk in body.chunks]
+    # A chunk is counted when its URL is issued; here every chunk must still have room to get one.
+    allowed = [connection for connection in connections if not caps.blocked_by(connection, 0)]
+    headroom = {c.id: caps.free_bytes(c, max(0, PROVIDERS[c.provider].free_bytes - occupied[c.id])) for c in allowed}
+    assignments = place_chunks(allowed, occupied, sizes, headroom)
     if assignments is None:
+        reasons = [reason for c in connections for reason in caps.blocked_by(c, max(sizes))]
+        if reasons:
+            raise HTTPException(400, guard.refusal(reasons))
         raise HTTPException(400, "At least two cloud providers need enough quota for these chunks")
+    # Connections of one account share its caps, so add up what each account was given.
+    given: dict = {}
+    for size, connection in zip(sizes, assignments, strict=True):
+        total = given.setdefault(caps.account(connection), [connection, 0, 0])
+        total[1] += size
+        total[2] += 1
+    reasons = [reason for connection, size, count in given.values() for reason in caps.blocked_by(
+        connection, size, count * guard.UPLOAD_WRITES, count * guard.UPLOAD_READS)]
+    if reasons:
+        raise HTTPException(400, guard.refusal(reasons))
 
     expires = datetime.now(timezone.utc) + timedelta(hours=SESSION_HOURS)
     manifest = FileManifest(
@@ -148,6 +168,12 @@ async def chunk_upload_url(
     # A cancel committed after this re-check still waits a full URL lifetime before cleanup.
     if not _is_pending(await _relock(db, user_id, manifest_id)):
         raise HTTPException(409, "Upload is no longer pending")
+    # Each URL is a write. Its bytes are reserved already, so only an account over its cap refuses them.
+    await guard.lock(db, [chunk.connection])
+    reasons = (await guard.snapshot(db, [chunk.connection])).blocked_by(chunk.connection, 0)
+    if reasons:
+        raise HTTPException(400, guard.refusal(reasons))
+    await guard.add_ops(db, chunk.connection, writes=guard.UPLOAD_WRITES, reads=guard.UPLOAD_READS)
     await db.commit()
     return SignedChunkOut(url=url, required_headers=headers, expires_in_seconds=900)
 
@@ -175,11 +201,18 @@ async def confirm_striped_upload(
                 return False
             return await provider.size(chunk.connection, credentials, chunk.object_key, chunk.id) == chunk.size_bytes
 
+    async def count_checks() -> None:
+        """A confirm that fails still sent its checks; only a successful one was paid for."""
+        for chunk in manifest.chunks:
+            await guard.record(db, chunk.connection, reads=guard.UPLOAD_READS)
+
     try:
         verified = await asyncio.gather(*(verify(chunk) for chunk in manifest.chunks))
     except Exception:
+        await count_checks()
         raise HTTPException(502, "Could not verify cloud chunks")
     if not all(verified):
+        await count_checks()
         raise HTTPException(409, "One or more chunks are missing or have the wrong size")
     manifest = await _relock(db, user_id, manifest_id)
     if manifest.status == "active":
@@ -230,6 +263,7 @@ async def chunk_download_url(
         )
     except Exception:
         raise HTTPException(502, "Could not create cloud download URL")
+    await guard.record(db, chunk.connection, reads=1)
     return SignedChunkOut(url=url, expires_in_seconds=3600)
 
 

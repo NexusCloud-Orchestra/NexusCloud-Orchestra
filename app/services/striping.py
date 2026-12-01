@@ -90,13 +90,16 @@ def eligible_for_striping(connection) -> bool:
     return PROVIDERS[connection.provider].permanent
 
 
-def place_chunks(connections: list, used_bytes: dict[UUID, int], sizes: list[int]) -> list | None:
+def place_chunks(connections: list, used_bytes: dict[UUID, int], sizes: list[int],
+                 free_limit: dict[UUID, int] | None = None) -> list | None:
     """Round-robin among distinct permanent-tier providers, using router scores within each provider."""
     connections = [connection for connection in connections if eligible_for_striping(connection)]
     free = {
         connection.id: max(0, PROVIDERS[connection.provider].free_bytes - used_bytes.get(connection.id, 0))
         for connection in connections
     }
+    if free_limit is not None:
+        free = {key: min(value, free_limit[key]) for key, value in free.items()}
     groups = defaultdict(list)
     for connection in connections:
         groups[connection.provider].append(connection)

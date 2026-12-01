@@ -58,6 +58,8 @@ class CloudConnection(Base):
     measured_used_bytes: Mapped[int | None] = mapped_column(BigInteger)
     measured_recorded_bytes: Mapped[int | None] = mapped_column(BigInteger)
     measured_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Which cloud account this is, as a hash; set and used by app.services.guard.
+    backend_key: Mapped[str | None] = mapped_column(String(64), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
     @property
@@ -126,6 +128,28 @@ class FileRecord(Base):
         Index("ix_file_user_status", "user_id", "status"),
         UniqueConstraint("manifest_id", "chunk_index", name="uq_file_chunk_index"),
     )
+
+
+class BackendUsage(Base):
+    """Operations the free-tier guard counted for one cloud account in one calendar month (UTC).
+
+    No link to a user or connection: disconnecting or deleting an account must not reset a count.
+    """
+
+    __tablename__ = "backend_usage"
+    backend_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    period: Mapped[str] = mapped_column(String(7), primary_key=True)  # "2026-12"
+    provider: Mapped[str] = mapped_column(String(20))
+    write_ops: Mapped[int] = mapped_column(BigInteger, default=0)
+    read_ops: Mapped[int] = mapped_column(BigInteger, default=0)
+
+
+class BackendLock(Base):
+    """One row per cloud account. Writing to it makes admissions for that account take turns."""
+
+    __tablename__ = "backend_locks"
+    backend_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    version: Mapped[int] = mapped_column(BigInteger, default=0)
 
 
 class RefreshSession(Base):
