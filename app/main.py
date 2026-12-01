@@ -12,7 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from sqlalchemy import text
 
-from app.api.v1.routes import api_keys, auth, connections, files, quota, striped
+from app.api.v1.routes import admin, api_keys, auth, connections, files, quota, striped
 from app.core.config import settings
 from app.core.observability import init_sentry
 from app.core.client_ip import client_ip
@@ -139,6 +139,7 @@ app.include_router(connections.router, prefix="/api/v1")
 app.include_router(files.router, prefix="/api/v1")
 app.include_router(striped.router, prefix="/api/v1")
 app.include_router(quota.router, prefix="/api/v1")
+app.include_router(admin.router, prefix="/api/v1")
 
 
 @app.get("/")

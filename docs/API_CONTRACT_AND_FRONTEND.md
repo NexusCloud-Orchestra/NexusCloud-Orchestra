@@ -106,7 +106,7 @@ The backend does not accept custom endpoints. Connection creation checks provide
 
 `UploadTicket`: `{file_id,provider,bucket_name,upload_url,expires_at,required_headers,connection_id}`. Upload URL expires in at most 15 minutes. `File`: `{id,original_name,size_bytes,mime_type,status,uploaded_at,connection_id,provider}`.
 
-`RoutePreview`: `{size_bytes,selected_connection_id,blocked_reason,message,weights:{capacity,egress,permanence,fit},candidates:[{connection_id,provider,display_name,free_bytes,healthy,eligible,score,components}]}`. It runs the same placement code as `upload-request` against current usage. `blocked_reason` is `null` or one of `no_connections`, `plan_limit`, `no_single_cloud`, `insufficient_quota`, `no_healthy_connection`; `message` is then the exact text `upload-request` would return, with HTTP 400, or 503 and `Retry-After` for `no_healthy_connection`. Candidates are ranked by score (ineligible last). `components` are the weighted contributions and sum to `score`; they are `null` for ineligible candidates. A later `upload-request` can choose differently if usage changes in between. Upload request accepts a file from 1 byte through 5 GiB; filenames cannot contain path separators or control characters.
+`RoutePreview`: `{size_bytes,selected_connection_id,blocked_reason,message,weights:{capacity,egress,permanence,fit},candidates:[{connection_id,provider,display_name,free_bytes,healthy,eligible,score,components}]}`. It runs the same placement code as `upload-request` against current usage. `blocked_reason` is `null` or one of `no_connections`, `plan_limit`, `no_single_cloud`, `insufficient_quota`, `no_healthy_connection`, `free_tier_cap`; `message` is then the exact text `upload-request` would return, with HTTP 400, or 503 and `Retry-After` for `no_healthy_connection`. For `free_tier_cap` (see [Free-tier guard](#free-tier-guard)) the message names the caps. Candidates are ranked by `free_bytes`, the headroom estimate; `score` orders only equal headroom (ineligible last). `components` are the weighted contributions and sum to `score`; they are `null` for ineligible candidates. A later `upload-request` can choose differently if usage changes in between. Upload request accepts a file from 1 byte through 5 GiB; filenames cannot contain path separators or control characters.
 
 Upload flow:
 
@@ -146,11 +146,25 @@ The connection capacity figures are provider free-tier estimates, not live cloud
 
 ### Failover and connection health
 
-Uploads go to the best-scoring **healthy** connection that has room. If that one cannot issue an upload URL, the next is tried in the same request.
+Uploads go to the **healthy** connection with the most free headroom among those allowed (estimate; the score breaks ties). If that one cannot issue an upload URL, the next is tried in the same request.
 
 A presigned URL is made without contacting the provider, so NexusCloud often learns of a broken bucket only afterwards. **If the PUT fails, call `cancel-upload` with `{"reason":"provider_rejected_upload"}` and ask for a new upload**: the failed connection is then left out. A cancel without a reason makes NexusCloud check the connection itself (5 s limit); that check does not catch a fault that affects only writing.
 
 A connection is also marked when a confirm, download-URL or delete call to its provider fails. It is left out of new uploads for 30 s, then 60, 120 and so on up to 900 s, and is then tried again. Only a confirmed upload clears the count. Downloads and deletes are never blocked by it. With one connection, a single failure therefore means 503 for new uploads until the wait ends. Striped uploads skip unhealthy connections but do not mark them.
+
+## Free-tier guard
+
+Off unless the operator sets `BACKEND_LIMITS_FILE` ([template](../config/backend-limits.example.toml), [runbook](BACKEND_RUNBOOK.md#free-tier-guard)). **All of its figures are estimates.** When on:
+
+- An upload is refused with HTTP 400, `Free-tier guard (estimate): …` and the caps by name, if no allowed connection can take its bytes, one write-class operation and two read-class operations without passing a cap. A capped connection is skipped like any other that cannot hold the file; it is not marked unhealthy. A striped upload is checked as a whole, and each chunk upload URL is checked again (400).
+- `free_bytes` in `route-preview` and `quota/summary` is never more than the caps leave.
+- Downloads and deletes are never refused.
+
+| Method | Path | Request | Success |
+|---|---|---|---|
+| GET | `/admin/backends` | Login token of a user listed in `ADMIN_USER_IDS` | 200 `BackendReport`: usage against caps per backend for the current UTC month; 403 for anyone else; 401 for an API key |
+
+`BackendReport`: `{estimated:true,basis,guard_enabled,period,unlisted_providers,configured[],backends[]}`. Each backend is `{backend,provider,listed,connections,stored_bytes,write_ops,read_ops}`, and each of the last three is `{used,limit,margin,cap,remaining}` (the last four are `null` for unlimited). It names no user, bucket or account.
 
 ## Frontend pages and behaviors
 

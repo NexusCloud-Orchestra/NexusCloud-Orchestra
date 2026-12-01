@@ -1,4 +1,5 @@
 import ipaddress
+import uuid
 from functools import lru_cache
 
 from pydantic import Field
@@ -71,9 +72,17 @@ class Settings(BaseSettings):
     def trusted_networks(self) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
         return parse_trusted_proxies(self.TRUSTED_PROXIES)
 
+    @property
+    def admin_user_ids(self) -> frozenset[uuid.UUID]:
+        try:
+            return frozenset(uuid.UUID(part.strip()) for part in self.ADMIN_USER_IDS.split(",") if part.strip())
+        except ValueError:
+            raise ValueError("ADMIN_USER_IDS must be a comma-separated list of user ids") from None
+
     def assert_safe(self) -> None:
         # Validate in every environment: a typo would otherwise only surface on the first proxied request.
         parse_trusted_proxies(self.TRUSTED_PROXIES)
+        _ = self.admin_user_ids  # refuse a typo at startup
         if self.BACKEND_LIMITS_FILE:
             from app.services.guard import load_config  # guard reads these settings
             load_config(self.BACKEND_LIMITS_FILE)

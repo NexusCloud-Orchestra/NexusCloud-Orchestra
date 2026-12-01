@@ -326,3 +326,54 @@ async def record_in(session_factory, connection, writes: int = 0, reads: int = 0
 def listing_operations(objects: int) -> int:
     """A listing is one request per 1000 keys, and at least one."""
     return max(1, -(-objects // 1000))
+
+
+# --- the operator's view ------------------------------------------------------------------------
+
+ESTIMATE_BASIS = ("NexusCloud's own file records and operation counts, not figures from any provider. "
+                  "Use of an account from outside NexusCloud is not seen.")
+
+
+def _usage(cap: Cap | None, used: int) -> dict:
+    if cap is None:
+        return {"used": used, "limit": None, "margin": None, "cap": None, "remaining": None}
+    return {"used": used, "limit": cap.limit, "margin": cap.margin, "cap": cap.cap, "remaining": max(0, cap.cap - used)}
+
+
+async def usage_report(db) -> dict:
+    """Every account with a connection, or with operations counted this month. No names of users,
+    buckets or accounts: an account is shown as the start of its hash."""
+    now = utcnow()
+    config = current_config()
+    report = {"estimated": True, "basis": ESTIMATE_BASIS, "guard_enabled": config is not None,
+              "period": period(now), "unlisted_providers": None, "configured": [], "backends": []}
+    if config is None:
+        return report
+    report["unlisted_providers"] = "refuse" if config.refuse_unlisted else "allow"
+    report["configured"] = [
+        {"provider": provider, **{name: None if cap is None else {"limit": cap.limit, "margin": cap.margin, "cap": cap.cap}
+                                  for name, cap in (("stored_bytes", limits.stored_bytes), ("write_ops", limits.write_ops),
+                                                    ("read_ops", limits.read_ops))}}
+        for provider, limits in sorted(config.backends.items())]
+    await _fill_keys(db)
+    connected = await db.execute(
+        select(CloudConnection.backend_key, CloudConnection.provider, func.count())
+        .where(CloudConnection.is_active.is_(True), CloudConnection.backend_key.is_not(None))
+        .group_by(CloudConnection.backend_key, CloudConnection.provider))
+    accounts = {key: [provider, count] for key, provider, count in connected.all()}
+    counted = await db.execute(select(BackendUsage.backend_key, BackendUsage.provider)
+                               .where(BackendUsage.period == period(now)))
+    for key, provider in counted.all():
+        accounts.setdefault(key, [provider, 0])
+    stored = await stored_bytes(db, set(accounts))
+    counts = await operation_counts(db, set(accounts), now)
+    for key, (provider, connections) in sorted(accounts.items(), key=lambda item: (item[1][0], item[0])):
+        limits = config.backends.get(provider)
+        writes, reads = counts.get(key, (0, 0))
+        report["backends"].append({
+            "backend": key[:16], "provider": provider, "listed": limits is not None, "connections": connections,
+            "stored_bytes": _usage(limits and limits.stored_bytes, stored[key]),
+            "write_ops": _usage(limits and limits.write_ops, writes),
+            "read_ops": _usage(limits and limits.read_ops, reads),
+        })
+    return report

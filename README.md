@@ -35,7 +35,7 @@ Connect buckets on AWS S3, Cloudflare R2, Backblaze B2, Google Cloud Storage, Az
 
 ## 🧠 How placement works
 
-Each healthy connection with enough estimated room gets a score:
+An upload goes to the connection with the **most free headroom** (an estimate) among those allowed: healthy, with room for the file, and within every [free-tier guard](#-free-tier-guard) cap if the guard is on. A score decides only between equal headroom:
 
 | Factor | Weight |
 |---|---|
@@ -44,7 +44,7 @@ Each healthy connection with enough estimated room gets a score:
 | Whether the catalogue marks the free tier as permanent | 20% |
 | Room left after this file | 10% |
 
-The highest score wins. If it cannot issue an upload URL, the next one is tried. A presigned URL is usually made without contacting the provider, so **a broken bucket often shows only when the upload fails**: report that on `cancel-upload` and ask again. A failing connection is left out of new uploads with a wait that doubles from 30 s to 900 s.
+If the chosen connection cannot issue an upload URL, the next one is tried. A presigned URL is usually made without contacting the provider, so **a broken bucket often shows only when the upload fails**: report that on `cancel-upload` and ask again. A failing connection is left out of new uploads with a wait that doubles from 30 s to 900 s.
 
 ## 📊 Free-tier figures and quota are estimates
 
@@ -60,7 +60,11 @@ These are the numbers in `app/services/catalog.py`. **They are not read from any
 | AWS S3 | 5 GB | no |
 | Azure Blob | 5 GB | no |
 
-Quota is that size minus NexusCloud's own records, and the API marks it `estimated`. For AWS, R2, B2 and IBM a worker also measures what is stored under your prefix; that does not see anything else in the bucket and does not change the estimate. NexusCloud does not stop you exceeding a provider's real free tier.
+Quota is that size minus NexusCloud's own records, and the API marks it `estimated`. For AWS, R2, B2 and IBM a worker also measures what is stored under your prefix; that does not see anything else in the bucket and does not change the estimate. These figures alone do not stop you exceeding a provider's real free tier.
+
+## 🛡️ Free-tier guard
+
+Optional. With a [limits file](config/backend-limits.example.toml), NexusCloud refuses uploads that would pass caps you set below a provider's limits: stored bytes, and write-class and read-class operations per calendar month. It counts only what it does itself, so **it is an estimate, not a guarantee of a zero bill**: [what it cannot see](docs/BACKEND_RUNBOOK.md#free-tier-guard). Cloudflare R2 and Backblaze B2 use the S3 adapter with only a different endpoint; that was tested against MinIO and mocks, not against real accounts.
 
 ## 🔐 Credentials and access
 
@@ -176,6 +180,9 @@ QUOTA AND CATALOGUE
   GET    /api/v1/quota/summary
   GET    /api/v1/providers
   GET    /api/v1/plans
+
+OPERATOR (login token of a user in ADMIN_USER_IDS)
+  GET    /api/v1/admin/backends
 
 LOCAL DEVELOPMENT ONLY (refused in production)
   PUT    /api/v1/local-objects/{file_id}

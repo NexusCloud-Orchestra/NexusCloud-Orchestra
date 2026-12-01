@@ -138,6 +138,8 @@ export type BlockedReason =
   | "plan_limit"
   | "no_single_cloud"
   | "insufficient_quota"
+  | "no_healthy_connection"
+  | "free_tier_cap"
 
 export interface RouteCandidate {
   connection_id: string

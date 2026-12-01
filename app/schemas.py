@@ -316,3 +316,44 @@ class QuotaSummaryOut(BaseModel):
     plan: str | None = None
     plan_limit_bytes: int | None = None
     by_connection: list[QuotaConnectionOut]
+
+
+class CapOut(BaseModel):
+    limit: int
+    margin: int
+    cap: int
+
+
+class ConfiguredBackendOut(BaseModel):
+    provider: str
+    stored_bytes: CapOut | None
+    write_ops: CapOut | None
+    read_ops: CapOut | None
+
+
+class UsageAgainstCapOut(BaseModel):
+    used: int = Field(description="Estimate from NexusCloud's own records or counts.")
+    limit: int | None = Field(description="The provider limit as written in the limits file; empty if unlimited.")
+    margin: int | None
+    cap: int | None
+    remaining: int | None
+
+
+class BackendUsageOut(BaseModel):
+    backend: str = Field(description="Start of a hash that tells accounts apart.")
+    provider: str
+    listed: bool = Field(description="Whether the limits file has a table for this provider.")
+    connections: int
+    stored_bytes: UsageAgainstCapOut
+    write_ops: UsageAgainstCapOut
+    read_ops: UsageAgainstCapOut
+
+
+class BackendReportOut(BaseModel):
+    estimated: bool = Field(default=True, description="Every usage figure here is an estimate.")
+    basis: str
+    guard_enabled: bool
+    period: str = Field(description="The UTC calendar month the operation counts belong to.")
+    unlisted_providers: Literal["refuse", "allow"] | None
+    configured: list[ConfiguredBackendOut]
+    backends: list[BackendUsageOut]

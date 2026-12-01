@@ -43,3 +43,49 @@ Run it once by hand in the worker container:
 python -c "from app.workers.tasks import sweep_orphaned_objects as t; print(t())"
 ```
 
+
+## Free-tier guard
+
+Refuses writes that would pass a cap you set below a provider's free-tier limit. **It works from
+NexusCloud's own bookkeeping: every figure is an estimate, and it does not guarantee a zero bill.**
+Set a billing alert at the provider as well.
+
+1. Copy `config/backend-limits.example.toml`, replace every `CHANGE_ME` value, and check the
+   provider's current pricing page. The figures in its comments are dated and providers change them.
+2. Set `BACKEND_LIMITS_FILE` to the copy's path for the API, worker **and** beat. With Docker, mount
+   the file into all three; the image does not contain it. A broken file stops the API at startup.
+   Restart after a change.
+3. To read `GET /api/v1/admin/backends`, set `ADMIN_USER_IDS` to your user id (`GET /api/v1/auth/me`).
+
+Run `alembic upgrade head` first (revision `0009_free_tier_guard`).
+
+**What is counted.** Stored bytes: every file record whose object may exist, pending reservations
+included, plus any bytes the last usage measurement could not explain. Operations, per UTC calendar
+month:
+
+| Event | Counted | Refused at a cap |
+|---|---|---|
+| Upload request; each striped chunk URL | 1 write, 2 reads (the confirm checks) | yes |
+| Confirm that fails | the checks it sent, as reads | no |
+| Download URL | 1 read | no |
+| Connecting a bucket; the check after a cancel; upload cleanup | 1 read | no |
+| Orphan sweep and usage measurement | 1 write per 1000 keys listed | no |
+| Delete | nothing | no |
+
+So a count can pass its cap through the rows marked "no". Leave a margin for that.
+
+**What it cannot see or stop.**
+
+- A signed upload URL works for 15 minutes and a download URL for an hour, any number of times. Each
+  URL is counted once, however often it is used.
+- A signed upload URL does not fix the size. A client can send more than it declared; confirm
+  refuses the file and cleanup removes it later, but it is held until then.
+- Use of the same account outside NexusCloud. Failed or retried requests inside the cloud SDK.
+- Providers may count a day or a billing period that is not the UTC calendar month, and may bill
+  storage as an average over time rather than the bytes held now.
+- The classes follow Cloudflare R2 (listing is write-class, deletes are free). Another provider may
+  class or bill them differently.
+- Counts start at zero when the guard is first turned on, even in the middle of a month. They are
+  kept while the guard is off but not added to.
+- Two sets of credentials count as one account only if they share: R2 `account_id`; AWS, B2 or IBM
+  access key id; Azure account name; GCS project id; Oracle tenancy. Otherwise each gets a full cap.
