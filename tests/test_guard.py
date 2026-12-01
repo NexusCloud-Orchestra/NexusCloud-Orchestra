@@ -423,3 +423,23 @@ async def test_each_chunk_url_is_a_write_and_stops_at_the_cap(client, tmp_path, 
     assert (await ops(client, owner))[0] == 1
     refused(await client.get(url, headers=headers), "monthly write operations")
     assert (await ops(client, owner))[0] == 1
+
+
+async def test_a_failed_striped_confirm_and_a_chunk_download_are_counted(client, tmp_path, monkeypatch, clock):
+    headers, ids = await two(client, "stripe-count@example.com", first="r2", second="b2")
+    await enable_striping(client, headers)
+    limits(tmp_path, monkeypatch, r2={}, b2={})
+    session = (await striped(client, headers)).json()
+    base = f"/api/v1/files/striped/{session['file_id']}"
+    owners = [chunk["connection_id"] for chunk in session["chunks"]]
+    before = [(await ops(client, owner))[1] for owner in owners]
+    assert (await client.post(f"{base}/confirm", headers=headers)).status_code == 409  # nothing uploaded
+    assert [(await ops(client, owner))[1] for owner in owners] == [count + 2 for count in before]
+    for index, size in enumerate((CHUNK_BYTES, 5)):
+        url = (await client.get(f"{base}/chunks/{index}/upload-url", headers=headers)).json()["url"]
+        assert (await client.put(url, content=b"x" * size, headers={"Content-Type": "application/octet-stream"})).status_code == 200
+    paid = [(await ops(client, owner))[1] for owner in owners]
+    assert (await client.post(f"{base}/confirm", headers=headers)).status_code == 200
+    assert [(await ops(client, owner))[1] for owner in owners] == paid
+    assert (await client.get(f"{base}/chunks/0/download-url", headers=headers)).status_code == 200
+    assert (await ops(client, owners[0]))[1] == paid[0] + 1
