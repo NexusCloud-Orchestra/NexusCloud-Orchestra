@@ -310,3 +310,19 @@ async def record(db, connection, writes: int = 0, reads: int = 0) -> None:
         # Bookkeeping must not replace the result or error the caller is about to report.
         await db.rollback()
         logger.warning("Free-tier guard could not count operations (%s)", type(exc).__name__)
+
+
+async def record_in(session_factory, connection, writes: int = 0, reads: int = 0) -> None:
+    """`record` for background work, which has no session open."""
+    if current_config() is None:
+        return
+    try:
+        async with session_factory() as db:
+            await record(db, connection, writes, reads)
+    except Exception as exc:
+        logger.warning("Free-tier guard could not count operations (%s)", type(exc).__name__)
+
+
+def listing_operations(objects: int) -> int:
+    """A listing is one request per 1000 keys, and at least one."""
+    return max(1, -(-objects // 1000))

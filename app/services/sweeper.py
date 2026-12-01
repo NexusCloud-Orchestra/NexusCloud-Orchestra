@@ -21,6 +21,7 @@ from sqlalchemy import select
 from app.core.config import settings
 from app.core.security import decrypt_credentials
 from app.db.models import CloudConnection, FileRecord
+from app.services import guard
 from app.services.providers import ListingUnsupported, provider_for
 
 logger = logging.getLogger(__name__)
@@ -73,6 +74,7 @@ async def sweep(session_factory, now: datetime | None = None, delete: bool | Non
             logger.warning("Orphan sweep could not list connection %s (%s)", connection.id, type(exc).__name__)
             continue
         report.listed_connections += 1
+        await guard.record_in(session_factory, connection, writes=guard.listing_operations(len(objects)))
         listed = {item.key for item in objects}
         for record_id, key in expected:
             if key not in listed:

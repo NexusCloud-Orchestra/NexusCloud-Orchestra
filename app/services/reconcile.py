@@ -14,6 +14,7 @@ from sqlalchemy import func, select
 
 from app.core.security import decrypt_credentials
 from app.db.models import CloudConnection, FileRecord
+from app.services import guard
 from app.services.health import utcnow
 from app.services.providers import ListingUnsupported, provider_for
 from app.services.quota import ACTIVE_FILE_STATUSES, invalidate_quota
@@ -47,6 +48,7 @@ async def reconcile_usage(session_factory) -> ReconcileReport:
             report.failed += 1
             logger.warning("Usage reconcile could not list connection %s (%s)", connection.id, type(exc).__name__)
             continue
+        await guard.record_in(session_factory, connection, writes=guard.listing_operations(len(objects)))
         async with session_factory() as db:
             row = await db.get(CloudConnection, connection.id)
             if row is None or not row.is_active:

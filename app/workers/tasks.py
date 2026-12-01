@@ -11,6 +11,7 @@ from app.core.security import decrypt_credentials
 from app.db.models import (
     AccessRevocation, CloudConnection, FileManifest, FileRecord, PasswordReset, Quota, RefreshSession, User,
 )
+from app.services import guard
 from app.services.providers import provider_for
 from app.services.quota import invalidate_quota
 from app.services.reconcile import reconcile_usage
@@ -123,7 +124,9 @@ async def _cleanup():
             if connection and connection.encrypted_creds:
                 provider = provider_for(connection.provider)
                 credentials = decrypt_credentials(connection.encrypted_creds)
-                if await provider.exists(connection, credentials, file.object_key, file.id):
+                present = await provider.exists(connection, credentials, file.object_key, file.id)
+                await guard.record_in(worker_session, connection, reads=1)
+                if present:
                     await provider.delete(connection, credentials, file.object_key, file.id)
             deleted = True
         except Exception:
