@@ -21,7 +21,8 @@ from app.services.catalog import PLANS, PROVIDERS
 from app.services.providers import LocalProvider, provider_for
 from app.services.quota import invalidate_quota, quota_usage
 from app.services.router import (
-    WEIGHT_CAPACITY, WEIGHT_EGRESS, WEIGHT_FIT, WEIGHT_PERMANENCE, Candidate, Evaluation, SmartRouter, rank_key,
+    WEIGHT_CAPACITY, WEIGHT_EGRESS, WEIGHT_FIT, WEIGHT_PERMANENCE, Candidate, Evaluation, Ranking, SmartRouter,
+    by_score,
 )
 
 router = APIRouter(prefix="/files", tags=["files"])
@@ -49,6 +50,7 @@ class Placement:
     selected: Evaluation | None
     blocked: str | None
     now: datetime
+    ranking: Ranking
     retry_after: int | None = None
     message: str | None = None
 
@@ -85,7 +87,8 @@ async def _placement(db: AsyncSession, user: User, size_bytes: int) -> Placement
         estimate = max(0, PROVIDERS[connection.provider].free_bytes - consumed)
         candidates.append(Candidate(connection, caps.free_bytes(connection, estimate)))
     capped = {c.connection.id: caps.blocked_by(c.connection, size_bytes) for c in candidates}
-    router_ = SmartRouter()
+    ranking = caps.ranking() or by_score
+    router_ = SmartRouter(ranking)
     # The routing policy ranks healthy connections only; the others are listed as not eligible.
     now = health.utcnow()
     # A backend at a cap is not allowed, which says nothing about its health.
@@ -112,7 +115,8 @@ async def _placement(db: AsyncSession, user: User, size_bytes: int) -> Placement
         else:
             total_free = sum(c.free_bytes for c in candidates)
             blocked = BLOCK_NO_SINGLE_CLOUD if total_free >= size_bytes else BLOCK_INSUFFICIENT
-    return Placement(evaluations, selected, blocked, now, retry_after, message or BLOCK_MESSAGES.get(blocked))
+    return Placement(evaluations, selected, blocked, now, ranking, retry_after,
+                     message or BLOCK_MESSAGES.get(blocked))
 
 
 @router.post("/route-preview", response_model=RoutePreviewOut)
@@ -121,7 +125,7 @@ async def route_preview(body: RoutePreviewIn, user: User = Depends(require_scope
     placement = await _placement(db, user, body.size_bytes)
     ranked = sorted(
         placement.evaluations,
-        key=lambda e: (e.eligible, rank_key(e) if e.eligible else (0, 0.0, str(e.candidate.connection.id))),
+        key=lambda e: (e.eligible, placement.ranking(e) if e.eligible else (0.0, str(e.candidate.connection.id))),
         reverse=True,
     )
     return RoutePreviewOut(
@@ -162,7 +166,7 @@ async def upload_request(body: UploadIn, request: Request, user: User = Depends(
         raise HTTPException(400, placement.message)
     ranked = sorted(
         (e for e in placement.evaluations if e.eligible),
-        key=rank_key, reverse=True,
+        key=placement.ranking, reverse=True,
     )
     file = FileRecord(
         user_id=user.id, connection_id=ranked[0].candidate.connection.id, original_name=body.original_name,

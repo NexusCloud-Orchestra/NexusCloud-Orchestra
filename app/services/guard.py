@@ -30,6 +30,7 @@ from app.core.config import settings
 from app.core.security import decrypt_credentials
 from app.db.models import BackendLock, BackendUsage, CloudConnection, FileRecord
 from app.services.catalog import PROVIDERS
+from app.services.router import Ranking, by_headroom
 
 logger = logging.getLogger(__name__)
 
@@ -234,6 +235,10 @@ class Snapshot:
 
     def __init__(self, config: GuardConfig | None, keys: dict, rooms: dict):
         self._config, self._keys, self._rooms = config, keys, rooms
+
+    def ranking(self) -> Ranking | None:
+        """How placement orders candidates while the guard is on; None leaves it to the score."""
+        return None if self._config is None else by_headroom(self._config.backends)
 
     def account(self, connection):
         """What groups connections that share caps."""

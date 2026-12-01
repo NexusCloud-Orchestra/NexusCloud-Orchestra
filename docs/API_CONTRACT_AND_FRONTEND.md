@@ -146,7 +146,7 @@ The connection capacity figures are provider free-tier estimates, not live cloud
 
 ### Failover and connection health
 
-Uploads go to the **healthy** connection with the most free headroom among those allowed (estimate; the score breaks ties). If that one cannot issue an upload URL, the next is tried in the same request.
+Uploads go to a **healthy** connection with enough estimated room. With the free-tier guard off, the highest score wins. With it on, only connections within every cap can be chosen: listed R2, B2 and GCS come first, then other listed providers, then unlisted ones (only if the limits file allows them); within a group the most free headroom wins and the score breaks ties. `route-preview` lists candidates in that order, so with the guard on a candidate can rank above one with a higher `score`. If the chosen connection cannot issue an upload URL, the next is tried in the same request.
 
 A presigned URL is made without contacting the provider, so NexusCloud often learns of a broken bucket only afterwards. **If the PUT fails, call `cancel-upload` with `{"reason":"provider_rejected_upload"}` and ask for a new upload**: the failed connection is then left out. A cancel without a reason makes NexusCloud check the connection itself (5 s limit); that check does not catch a fault that affects only writing.
 

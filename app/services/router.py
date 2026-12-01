@@ -1,3 +1,4 @@
+from collections.abc import Callable, Container
 from dataclasses import dataclass
 
 from app.services.catalog import PROVIDERS
@@ -6,6 +7,8 @@ WEIGHT_CAPACITY = 0.40
 WEIGHT_EGRESS = 0.30
 WEIGHT_PERMANENCE = 0.20
 WEIGHT_FIT = 0.10
+# With the free-tier guard on, these come before the other providers listed in its limits file.
+PREFERRED_WITH_GUARD = frozenset({"r2", "b2", "gcp"})
 
 
 @dataclass(frozen=True)
@@ -31,14 +34,32 @@ class Evaluation:
         return self.capacity + self.egress + self.permanence + self.fit
 
 
-def rank_key(evaluation: Evaluation) -> tuple:
-    """Order of preference among eligible candidates: the most free headroom first. The weighted
-    score decides only between equal headroom. Preview, placement and failover all use this."""
-    return (evaluation.candidate.free_bytes, evaluation.score, str(evaluation.candidate.connection.id))
+# A ranking orders eligible candidates; the highest key wins. Preview, placement and failover of
+# one request all use the same one.
+Ranking = Callable[[Evaluation], tuple]
+
+
+def by_score(evaluation: Evaluation) -> tuple:
+    """Without the free-tier guard: the weighted score."""
+    return (evaluation.score, str(evaluation.candidate.connection.id))
+
+
+def by_headroom(listed: Container[str]) -> Ranking:
+    """With the guard on. `listed` are the providers in the limits file. First the group: preferred
+    and listed, then other listed, then unlisted (only candidates if the file allows them). Within
+    a group the most free headroom wins, and the score decides between equal headroom."""
+    def key(evaluation: Evaluation) -> tuple:
+        provider = evaluation.candidate.connection.provider
+        group = 0 if provider not in listed else 2 if provider in PREFERRED_WITH_GUARD else 1
+        return (group, evaluation.candidate.free_bytes, evaluation.score, str(evaluation.candidate.connection.id))
+    return key
 
 
 class SmartRouter:
-    """Deterministic placement: most free headroom, with the PRD FR-001 score as the tie-break."""
+    """Deterministic weighted placement policy from PRD FR-001, unless given another ranking."""
+
+    def __init__(self, ranking: Ranking = by_score):
+        self.ranking = ranking
 
     def evaluate(self, candidates: list[Candidate], size_bytes: int) -> list[Evaluation]:
         max_free = max((c.free_bytes for c in candidates if c.free_bytes >= size_bytes), default=0)
@@ -57,12 +78,11 @@ class SmartRouter:
             ))
         return results
 
-    @staticmethod
-    def best(evaluations: list[Evaluation]) -> Evaluation | None:
+    def best(self, evaluations: list[Evaluation]) -> Evaluation | None:
         eligible = [e for e in evaluations if e.eligible]
         if not eligible:
             return None
-        return max(eligible, key=rank_key)
+        return max(eligible, key=self.ranking)
 
     def select(self, candidates: list[Candidate], size_bytes: int) -> Candidate | None:
         chosen = self.best(self.evaluate(candidates, size_bytes))

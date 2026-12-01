@@ -35,7 +35,11 @@ Connect buckets on AWS S3, Cloudflare R2, Backblaze B2, Google Cloud Storage, Az
 
 ## 🧠 How placement works
 
-An upload goes to the connection with the **most free headroom** (an estimate) among those allowed: healthy, with room for the file, and within every [free-tier guard](#-free-tier-guard) cap if the guard is on. A score decides only between equal headroom:
+Only healthy connections with enough estimated room for the file are considered. How they are ordered depends on whether the [free-tier guard](#-free-tier-guard) is on.
+
+### Guard off (the default): a score
+
+Each candidate gets a score, and the highest score wins:
 
 | Factor | Weight |
 |---|---|
@@ -44,7 +48,21 @@ An upload goes to the connection with the **most free headroom** (an estimate) a
 | Whether the catalogue marks the free tier as permanent | 20% |
 | Room left after this file | 10% |
 
-If the chosen connection cannot issue an upload URL, the next one is tried. A presigned URL is usually made without contacting the provider, so **a broken bucket often shows only when the upload fails**: report that on `cancel-upload` and ask again. A failing connection is left out of new uploads with a wait that doubles from 30 s to 900 s.
+### Guard on: listed providers first, then free headroom
+
+A connection that an upload would take past a cap is not a candidate. The rest are ordered by group:
+
+1. Cloudflare R2, Backblaze B2 and Google Cloud Storage, **if listed** in the limits file (a `[backends.*]` table)
+2. every other listed provider
+3. unlisted providers, which are candidates only with `unlisted_providers = "allow"`
+
+Within a group, the connection with the **most free headroom** wins (an estimate: the catalogue figure below, or what is left under the byte cap if that is less). The score above only decides between equal headroom. The shipped [template](config/backend-limits.example.toml) lists R2 and B2 and refuses all others, **so as shipped it refuses Google Cloud Storage too**: add a `[backends.gcp]` table with your own limits to use it.
+
+[Striped files](docs/STRIPING.md) rotate across providers in this order (with the guard off, providers are ordered by their score), so a file with enough chunks also reaches lower groups.
+
+### In both modes
+
+If the chosen connection cannot issue an upload URL, the next one in the same order is tried. A presigned URL is usually made without contacting the provider, so **a broken bucket often shows only when the upload fails**: report that on `cancel-upload` and ask again. A failing connection is left out of new uploads with a wait that doubles from 30 s to 900 s.
 
 ## 📊 Free-tier figures and quota are estimates
 

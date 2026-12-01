@@ -6,7 +6,7 @@ from collections import defaultdict
 from uuid import UUID
 
 from app.services.catalog import PROVIDERS
-from app.services.router import Candidate, SmartRouter
+from app.services.router import Candidate, Ranking, SmartRouter, by_score
 
 CHUNK_BYTES = 16 * 1024**2
 MAX_CHUNKS = 320
@@ -91,8 +91,9 @@ def eligible_for_striping(connection) -> bool:
 
 
 def place_chunks(connections: list, used_bytes: dict[UUID, int], sizes: list[int],
-                 free_limit: dict[UUID, int] | None = None) -> list | None:
-    """Round-robin among distinct permanent-tier providers, using router scores within each provider."""
+                 free_limit: dict[UUID, int] | None = None, ranking: Ranking | None = None) -> list | None:
+    """Round-robin among distinct permanent-tier providers. Router scores order the providers and
+    pick within each one, unless the free-tier guard supplies a `ranking` for both."""
     connections = [connection for connection in connections if eligible_for_striping(connection)]
     free = {
         connection.id: max(0, PROVIDERS[connection.provider].free_bytes - used_bytes.get(connection.id, 0))
@@ -105,18 +106,16 @@ def place_chunks(connections: list, used_bytes: dict[UUID, int], sizes: list[int
         groups[connection.provider].append(connection)
     if len(groups) < 2:
         return None
-    router = SmartRouter()
+    router = SmartRouter(ranking or by_score)
     first = sizes[0]
-    provider_order = sorted(
-        groups,
-        key=lambda provider: max(
-            (evaluation.score or 0.0)
-            for evaluation in router.evaluate(
-                [Candidate(connection, free[connection.id]) for connection in groups[provider]], first
-            )
-        ),
-        reverse=True,
-    )
+
+    def lead(provider):
+        evaluations = router.evaluate([Candidate(c, free[c.id]) for c in groups[provider]], first)
+        if ranking is None:
+            return max(evaluation.score or 0.0 for evaluation in evaluations)
+        return max((ranking(evaluation) for evaluation in evaluations if evaluation.eligible), default=())
+
+    provider_order = sorted(groups, key=lead, reverse=True)
     chosen = []
     used_providers = set()
     for index, size in enumerate(sizes):

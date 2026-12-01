@@ -82,7 +82,7 @@ async def request_striped_upload(
     # A chunk is counted when its URL is issued; here every chunk must still have room to get one.
     allowed = [connection for connection in connections if not caps.blocked_by(connection, 0)]
     headroom = {c.id: caps.free_bytes(c, max(0, PROVIDERS[c.provider].free_bytes - occupied[c.id])) for c in allowed}
-    assignments = place_chunks(allowed, occupied, sizes, headroom)
+    assignments = place_chunks(allowed, occupied, sizes, headroom, caps.ranking())
     if assignments is None:
         reasons = [reason for c in connections for reason in caps.blocked_by(c, max(sizes))]
         if reasons:

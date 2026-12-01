@@ -317,22 +317,6 @@ async def test_failover_never_lands_on_a_capped_backend(client, tmp_path, monkey
     assert await ops(client, ids["second"]) == (0, 1)
 
 
-async def test_the_most_free_headroom_wins_over_the_old_score(client):
-    """Without a guard too. AWS is not permanent and has egress cost, but has the most room left."""
-    headers, ids = await two(client, "room-wins@example.com", cheap="r2", roomy="aws")
-    async with client.test_session_factory() as db:
-        row = await db.get(CloudConnection, uuid.UUID(ids["cheap"]))
-        db.add(FileRecord(user_id=row.user_id, connection_id=row.id, original_name="f", object_key=f"{row.user_id}/{uuid.uuid4()}",
-                          size_bytes=8 * 1024**3, mime_type="x/y", status="active",
-                          upload_expires_at=DECEMBER, uploaded_at=DECEMBER))
-        await db.commit()
-    await set_plan(client, "room-wins@example.com", "pro")
-    seen = await preview(client, headers)  # r2 has 2 GiB left, aws 5 GiB
-    assert seen["selected_connection_id"] == ids["roomy"]
-    assert [c["connection_id"] for c in seen["candidates"]] == [ids["roomy"], ids["cheap"]]
-    assert (await ask(client, headers)).json()["connection_id"] == ids["roomy"]
-
-
 async def test_headroom_is_what_is_left_under_the_cap(client, tmp_path, monkeypatch, clock):
     limits(tmp_path, monkeypatch, r2={"stored": 100}, b2={"stored": 300})
     headers, ids = await two(client, "undercap@example.com", first="r2", second="b2")

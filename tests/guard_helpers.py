@@ -1,5 +1,6 @@
 """Shared setup for the free-tier guard tests."""
 import itertools
+import json
 import uuid
 from datetime import datetime, timezone
 
@@ -46,6 +47,10 @@ def connection_body(bucket, account, provider="aws"):
     credentials = {"aws_access_key_id": account, "aws_secret_access_key": "secret"}
     if provider == "r2":
         credentials["account_id"] = uuid.uuid5(uuid.NAMESPACE_DNS, account).hex
+    if provider == "gcp":  # the guard tells these two apart by project and tenancy
+        credentials["service_account_json"] = json.dumps({"project_id": account})
+    if provider == "oracle":
+        credentials["tenancy_id"] = account
     return {"provider": provider, "display_name": bucket, "bucket_name": bucket,
             "region": "us-west-004", "credentials": credentials}
 
