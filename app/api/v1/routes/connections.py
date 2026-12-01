@@ -9,7 +9,7 @@ from app.db.models import CloudConnection, FileRecord, User
 from app.db.session import get_db
 from app.schemas import ConnectionIn, ConnectionOut
 from app.services import guard
-from app.services.catalog import PLANS
+from app.services.catalog import plan_for
 from app.services.providers import provider_for
 from app.services.quota import BLOCKING_FILE_STATUSES, invalidate_quota
 
@@ -20,7 +20,7 @@ router = APIRouter(prefix="/connections", tags=["connections"])
 async def create_connection(body: ConnectionIn, request: Request, user: User = Depends(current_user), db: AsyncSession = Depends(get_db)):
     user = await db.scalar(select(User).where(User.id == user.id).with_for_update())
     count = await db.scalar(select(func.count()).select_from(CloudConnection).where(CloudConnection.user_id == user.id, CloudConnection.is_active.is_(True)))
-    limit = PLANS[user.plan].max_connections
+    limit = plan_for(user.plan).max_connections
     if limit is not None and count >= limit:
         raise HTTPException(403, "Connection limit reached. Upgrade your plan to add more clouds.")
     if body.provider in ("b2", "ibm", "oracle") and not body.region:

@@ -17,7 +17,7 @@ from app.schemas import (
     CancelUploadIn, FileOut, RouteCandidateOut, RouteComponents, RoutePreviewIn, RoutePreviewOut, RouteWeights, UploadIn, UploadOut,
 )
 from app.services import guard, health
-from app.services.catalog import PLANS, PROVIDERS
+from app.services.catalog import PROVIDERS, plan_for
 from app.services.providers import LocalProvider, provider_for
 from app.services.quota import invalidate_quota, quota_usage
 from app.services.router import (
@@ -80,7 +80,7 @@ async def _placement(db: AsyncSession, user: User, size_bytes: int) -> Placement
     caps = await guard.snapshot(db, connections)
     usage = await quota_usage(db, user.id)
     committed = usage.total_active + usage.total_pending
-    plan_limit = PLANS[user.plan].max_bytes
+    plan_limit = plan_for(user.plan).max_bytes
     candidates = []
     for connection in connections:
         consumed = usage.consumed(connection.id)

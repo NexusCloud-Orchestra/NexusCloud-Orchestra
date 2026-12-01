@@ -2,7 +2,7 @@ import ipaddress
 import uuid
 from functools import lru_cache
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -45,6 +45,15 @@ class Settings(BaseSettings):
     BACKEND_LIMITS_FILE: str = ""
     # Comma-separated user ids that may read the operator endpoints. Empty means nobody.
     ADMIN_USER_IDS: str = ""
+    # For a self-hosted instance: raise the free plan's limits. Unset keeps the catalogue's
+    # (2 connections, 5 GiB). A value below those stops startup.
+    FREE_PLAN_MAX_CONNECTIONS: int | None = None
+    FREE_PLAN_MAX_BYTES: int | None = None
+
+    @field_validator("FREE_PLAN_MAX_CONNECTIONS", "FREE_PLAN_MAX_BYTES", mode="before")
+    @classmethod
+    def empty_is_unset(cls, value):
+        return None if isinstance(value, str) and not value.strip() else value
     LOCAL_STORAGE_ENABLED: bool = False
     LOCAL_STORAGE_PATH: str = "storage"
     RESET_TOKEN_TTL_MINUTES: int = 30
@@ -83,6 +92,13 @@ class Settings(BaseSettings):
         # Validate in every environment: a typo would otherwise only surface on the first proxied request.
         parse_trusted_proxies(self.TRUSTED_PROXIES)
         _ = self.admin_user_ids  # refuse a typo at startup
+        from app.services.catalog import PLANS  # the catalogue reads these settings
+        for name, value, normal in (
+            ("FREE_PLAN_MAX_CONNECTIONS", self.FREE_PLAN_MAX_CONNECTIONS, PLANS["free"].max_connections),
+            ("FREE_PLAN_MAX_BYTES", self.FREE_PLAN_MAX_BYTES, PLANS["free"].max_bytes),
+        ):
+            if value is not None and value < normal:
+                raise ValueError(f"{name} can only raise the free plan's limit: use {normal} or more, or leave it empty")
         if self.BACKEND_LIMITS_FILE:
             from app.services.guard import load_config  # guard reads these settings
             load_config(self.BACKEND_LIMITS_FILE)

@@ -11,7 +11,7 @@ from app.core import redis as shared_redis
 from app.db.models import CloudConnection, FileRecord, User
 from app.schemas import QuotaSummaryOut
 from app.services import guard
-from app.services.catalog import PLANS, PROVIDERS
+from app.services.catalog import PROVIDERS, plan_for
 
 logger = logging.getLogger(__name__)
 
@@ -107,7 +107,7 @@ async def quota_summary(db: AsyncSession, user: User) -> dict:
         })
     # Connections to one account share its cap, so its room is counted once.
     available_total = sum(total if left is None else min(total, max(0, left)) for total, left in shared.values())
-    plan_limit = PLANS[user.plan].max_bytes
+    plan_limit = plan_for(user.plan).max_bytes
     total_limit = min(provider_limit_total, plan_limit) if plan_limit is not None else provider_limit_total
     used_total = usage.total_active
     total_free = min(available_total, max(0, total_limit - used_total - reserved_total))

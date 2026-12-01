@@ -21,7 +21,7 @@ from app.core import redis as shared_redis
 from app.core.security import parse_token
 from app.db.models import FileRecord
 from app.db.session import SessionLocal, engine
-from app.services.catalog import PLANS, PROVIDERS
+from app.services.catalog import PLANS, PROVIDERS, plan_for
 
 
 class JSONFormatter(logging.Formatter):
@@ -180,7 +180,7 @@ async def providers():
 
 @app.get("/api/v1/plans")
 async def plans():
-    return [{"name": spec.name, "max_connections": spec.max_connections, "max_bytes": spec.max_bytes, "seats": spec.seats} for spec in PLANS.values()]
+    return [{"name": spec.name, "max_connections": spec.max_connections, "max_bytes": spec.max_bytes, "seats": spec.seats} for spec in map(plan_for, PLANS)]
 
 
 def _local_file(file_id: uuid.UUID) -> Path:

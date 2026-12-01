@@ -18,7 +18,7 @@ from app.schemas import AuditOut, ChangePasswordIn, DeleteAccountIn, EmailIn, Lo
 from app.services.auth import (
     REFRESH_COOKIE, clear_refresh_cookie, create_reset, create_tokens, revoke_sessions, send_reset_email, set_refresh_cookie,
 )
-from app.services.catalog import PLANS
+from app.services.catalog import plan_for
 from app.services.quota import BLOCKING_FILE_STATUSES, invalidate_quota
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -169,7 +169,7 @@ async def change_password(body: ChangePasswordIn, request: Request, response: Re
 @router.post("/plan", response_model=UserOut)
 async def set_plan(body: PlanIn, request: Request, user: User = Depends(current_user), db: AsyncSession = Depends(get_db)):
     user = await db.scalar(select(User).where(User.id == user.id).with_for_update())
-    target = PLANS[body.plan]
+    target = plan_for(body.plan)
     if body.plan not in ("free", user.plan):
         raise HTTPException(403, "Paid upgrades require a verified billing integration")
     count = await db.scalar(select(func.count()).select_from(CloudConnection).where(CloudConnection.user_id == user.id, CloudConnection.is_active.is_(True)))

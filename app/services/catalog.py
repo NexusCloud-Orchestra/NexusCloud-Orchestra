@@ -1,4 +1,6 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+
+from app.core.config import settings
 
 GB = 1024**3
 
@@ -36,3 +38,16 @@ PLANS = {
     "pro": PlanSpec("pro", None, None, 1),
     "team": PlanSpec("team", None, None, 10),
 }
+
+
+def plan_for(name: str) -> PlanSpec:
+    """A plan's limits as this instance applies them. Always ask here, not PLANS: a self-hosted
+    instance may have raised the free plan's."""
+    plan = PLANS[name]
+    if name != "free":
+        return plan
+    return replace(
+        plan,
+        max_connections=settings.FREE_PLAN_MAX_CONNECTIONS or plan.max_connections,
+        max_bytes=settings.FREE_PLAN_MAX_BYTES or plan.max_bytes,
+    )

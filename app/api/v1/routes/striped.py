@@ -13,7 +13,7 @@ from app.db.models import CloudConnection, FileManifest, FileRecord, Quota, User
 from app.db.session import get_db
 from app.schemas import FileOut, SignedChunkOut, StripedChunkOut, StripedManifestOut, StripedUploadIn, StripedUploadOut
 from app.services import guard
-from app.services.catalog import PLANS, PROVIDERS
+from app.services.catalog import PROVIDERS, plan_for
 from app.services.providers import provider_for
 from app.services.quota import invalidate_quota, quota_usage
 from app.services.striping import eligible_for_striping, manifest_index_hash, place_chunks, validate_manifest
@@ -74,7 +74,7 @@ async def request_striped_upload(
     await guard.lock(db, connections)
     caps = await guard.snapshot(db, connections)
     usage = await quota_usage(db, user.id)
-    plan_limit = PLANS[user.plan].max_bytes
+    plan_limit = plan_for(user.plan).max_bytes
     if plan_limit is not None and usage.total_active + usage.total_pending + body.size_bytes > plan_limit:
         raise HTTPException(400, "Plan storage limit exceeded")
     occupied = {connection.id: usage.consumed(connection.id) for connection in connections}

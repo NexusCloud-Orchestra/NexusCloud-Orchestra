@@ -218,6 +218,20 @@ The limits below are what the code enforces. No billing exists, so only the free
 | Pro | no limit | no limit |
 | Team | no limit | no limit (team seats are not built) |
 
+In this table 1 GB is 1,073,741,824 bytes (1 GiB).
+
+**Self-hosting?** You can raise the free plan's limits on your own instance. Unset, nothing changes.
+
+```bash
+FREE_PLAN_MAX_CONNECTIONS=6
+FREE_PLAN_MAX_BYTES=42949672960   # 40 GiB, written in bytes
+```
+
+- They apply to **every user on the free plan** on the instance. The other plans do not change.
+- They can only raise a limit: a value below 2 connections or 5 GiB (5368709120) stops the API at startup.
+- Set them for the API and restart it. The quota summary is cached for up to 15 minutes, so it can show the old limit for that long; uploads are checked against the new one at once.
+- They are NexusCloud's own limits, not a provider's. Raising them allows more data in your buckets and can cost money: see the [free-tier guard](#-free-tier-guard). One upload is still at most 5 GiB.
+
 ---
 
 ## 👥 Team
