@@ -30,7 +30,27 @@ This file is the implementation contract for the Kimi frontend agent. Source req
 
 `User`: `{id,first_name,last_name,email,plan,created_at}`. Plans: `free`, `starter`, `pro`, `team`. Password minimum is 8 characters and maximum is 72 UTF-8 bytes. `Tokens`: `{access_token,token_type:"bearer",expires_in}`. The refresh token is never in a JSON body: it travels only in the `nc_refresh` cookie (HttpOnly, SameSite=Strict, Path=`/api/v1/auth`). Access expires in 15 minutes (use `expires_in`, in seconds, rather than hard-coding it), refresh in 7 days. Keep the access token in memory only; after a page reload restore the session with `POST /auth/refresh`. Browser requests must use `credentials: "include"`, and the SPA and API must be same-site (for example `localhost` for both) for the Strict cookie to be sent; CORS allows credentials and the `X-NC-CSRF` header for configured origins. Serialize refresh across tabs (Web Locks `nc-refresh`) because every refresh rotates the token. On a 401, perform a single coordinated refresh attempt and retry the original request once; otherwise clear auth and navigate to login. Do not put access or refresh tokens in URLs or web storage.
 
-`AuditLog`: `{id,action,resource_id,ip_address,user_agent,created_at}`. The reset URL sent by email should navigate to `/reset-password?token=...&email=...`. Password recovery needs SMTP configuration on the backend; if SMTP is not configured in development, the generic endpoint response still appears but no mail is sent.
+`AuditLog`: `{id,action,resource_id,ip_address,user_agent,api_key_id,created_at}`. The reset URL sent by email should navigate to `/reset-password?token=...&email=...`. Password recovery needs SMTP configuration on the backend; if SMTP is not configured in development, the generic endpoint response still appears but no mail is sent.
+
+## API keys (service access)
+
+For programs that cannot sign in as a person. Send a key exactly like a token: `Authorization: Bearer nct_…`. Keys are accepted in that header only.
+
+| Method | Path | Request | Success |
+|---|---|---|---|
+| POST | `/api-keys` | Login token + `{name,scopes,expires_in_days,rate_limit_per_minute?}` | 201 `ApiKey` plus `key`, **returned this once**; 409 at 20 active keys |
+| GET | `/api-keys` | Login token | 200 `ApiKey[]`, newest first, revoked and expired included; never the key |
+| DELETE | `/api-keys/{id}` | Login token | 204 (also if already revoked); 404 if not yours |
+
+`ApiKey`: `{id,name,prefix,scopes,rate_limit_per_minute,expires_at,last_used_at,revoked_at,created_at}`. `expires_in_days` is required, 1 to 365. `rate_limit_per_minute` is 1 to 6000, default 600, counted per key in fixed one-minute windows (429 with `Retry-After: 60`). `last_used_at` is accurate to about a minute.
+
+| Scope | Allows |
+|---|---|
+| `storage:read` | `GET /files`, `GET /files/download/{id}`, `GET /quota/summary`, `POST /files/route-preview` |
+| `storage:write` | `POST /files/upload-request`, `confirm-upload`, `cancel-upload` |
+| `storage:delete` | `DELETE /files/{id}` |
+
+Everything else, including connections, account routes, key management and the striped-file routes, takes a login token only and answers 401 to a key. A key without the needed scope gets 403. Unknown, expired and revoked keys all get the same 401. Only a SHA-256 of each key is stored. `AuditLog` entries carry `api_key_id` when a key did the action; key creation, revocation and scope denials are logged. **A password reset revokes all of the account's keys. A password change and logout do not.**
 
 ## Provider connections
 
@@ -139,7 +159,7 @@ Use the PRD dual-shell design: public shell for Landing, Login, Register, Forgot
 | Account Security | Login/activity history via audit logs, logout; label unsupported controls clearly |
 | Help | Static setup/CORS and credential guides, links to service health |
 
-Do not invent live analytics, bandwidth benchmarks, AI insights, 2FA, API keys, session management, team membership, file splitting, paid checkout or billing status. They appear as later-phase ideas in the PRD but have no API contract yet. Hide or label them as unavailable; never show fake values.
+Do not invent live analytics, bandwidth benchmarks, AI insights, 2FA, session management, team membership, file splitting, paid checkout or billing status. They appear as later-phase ideas in the PRD but have no API contract yet. Hide or label them as unavailable; never show fake values.
 
 ## Health and development
 

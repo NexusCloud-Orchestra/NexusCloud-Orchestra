@@ -4,6 +4,8 @@ from typing import Any, Literal
 from uuid import UUID
 from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 
+from app.core.api_keys import Scope
+
 
 class RegisterIn(BaseModel):
     first_name: str = Field(min_length=1, max_length=50)
@@ -207,6 +209,30 @@ class SignedChunkOut(BaseModel):
     expires_in_seconds: int
 
 
+class ApiKeyIn(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    scopes: list[Scope] = Field(min_length=1, max_length=10)
+    expires_in_days: int = Field(ge=1, le=365)  # required: a key always expires
+    rate_limit_per_minute: int = Field(default=600, ge=1, le=6000)
+
+
+class ApiKeyOut(BaseModel):
+    model_config = {"from_attributes": True}
+    id: UUID
+    name: str
+    prefix: str
+    scopes: list[str]
+    rate_limit_per_minute: int
+    expires_at: datetime
+    last_used_at: datetime | None
+    revoked_at: datetime | None
+    created_at: datetime
+
+
+class ApiKeyCreatedOut(ApiKeyOut):
+    key: str  # in this one response only
+
+
 class AuditOut(BaseModel):
     model_config = {"from_attributes": True}
     id: UUID
@@ -214,6 +240,7 @@ class AuditOut(BaseModel):
     resource_id: str | None
     ip_address: str | None
     user_agent: str | None
+    api_key_id: UUID | None = None
     created_at: datetime
 
 

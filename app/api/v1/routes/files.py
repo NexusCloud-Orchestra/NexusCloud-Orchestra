@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import contains_eager, selectinload
 
-from app.core.deps import audit, current_user
+from app.core.deps import audit, require_scope
 from app.core.security import decrypt_credentials
 from app.db.models import CloudConnection, FileManifest, FileRecord, Quota, User
 from app.db.session import get_db
@@ -82,7 +82,7 @@ async def _placement(db: AsyncSession, user: User, size_bytes: int) -> Placement
 
 
 @router.post("/route-preview", response_model=RoutePreviewOut)
-async def route_preview(body: RoutePreviewIn, user: User = Depends(current_user), db: AsyncSession = Depends(get_db)):
+async def route_preview(body: RoutePreviewIn, user: User = Depends(require_scope("storage:read")), db: AsyncSession = Depends(get_db)):
     """Read-only Smart Router decision. Creates no reservation and issues no URL."""
     placement = await _placement(db, user, body.size_bytes)
     ranked = sorted(
@@ -115,7 +115,7 @@ async def route_preview(body: RoutePreviewIn, user: User = Depends(current_user)
 
 
 @router.post("/upload-request", response_model=UploadOut)
-async def upload_request(body: UploadIn, request: Request, user: User = Depends(current_user), db: AsyncSession = Depends(get_db)):
+async def upload_request(body: UploadIn, request: Request, user: User = Depends(require_scope("storage:write")), db: AsyncSession = Depends(get_db)):
     # Lock the user row so concurrent upload reservations cannot overbook the plan.
     user = await db.scalar(select(User).where(User.id == user.id).with_for_update())
     placement = await _placement(db, user, body.size_bytes)
@@ -147,7 +147,7 @@ async def upload_request(body: UploadIn, request: Request, user: User = Depends(
 
 
 @router.post("/cancel-upload/{file_id}", status_code=204)
-async def cancel_upload(file_id: UUID, request: Request, user: User = Depends(current_user), db: AsyncSession = Depends(get_db)):
+async def cancel_upload(file_id: UUID, request: Request, user: User = Depends(require_scope("storage:write")), db: AsyncSession = Depends(get_db)):
     """Release a pending reservation after a failed or abandoned browser PUT."""
     await db.scalar(select(User).where(User.id == user.id).with_for_update())
     file, _ = await _file(db, user.id, file_id, True)
@@ -162,7 +162,7 @@ async def cancel_upload(file_id: UUID, request: Request, user: User = Depends(cu
 
 
 @router.post("/confirm-upload/{file_id}", response_model=FileOut)
-async def confirm_upload(file_id: UUID, request: Request, user: User = Depends(current_user), db: AsyncSession = Depends(get_db)):
+async def confirm_upload(file_id: UUID, request: Request, user: User = Depends(require_scope("storage:write")), db: AsyncSession = Depends(get_db)):
     user_id = user.id
     # Verify with the provider before taking row locks: cloud round-trips must not hold the user row.
     file, connection = await _file(db, user_id, file_id)
@@ -205,7 +205,7 @@ async def confirm_upload(file_id: UUID, request: Request, user: User = Depends(c
 
 
 @router.get("", response_model=list[FileOut])
-async def list_files(user: User = Depends(current_user), db: AsyncSession = Depends(get_db)):
+async def list_files(user: User = Depends(require_scope("storage:read")), db: AsyncSession = Depends(get_db)):
     single = (await db.scalars(
         select(FileRecord).options(selectinload(FileRecord.connection))
         .where(FileRecord.user_id == user.id, FileRecord.status == "active", FileRecord.manifest_id.is_(None))
@@ -219,7 +219,7 @@ async def list_files(user: User = Depends(current_user), db: AsyncSession = Depe
 
 
 @router.get("/download/{file_id}")
-async def download_file(file_id: UUID, request: Request, user: User = Depends(current_user), db: AsyncSession = Depends(get_db)):
+async def download_file(file_id: UUID, request: Request, user: User = Depends(require_scope("storage:read")), db: AsyncSession = Depends(get_db)):
     file, connection = await _file(db, user.id, file_id)
     if file.status != "active":
         raise HTTPException(404, "File not found")
@@ -235,7 +235,7 @@ async def download_file(file_id: UUID, request: Request, user: User = Depends(cu
 
 
 @router.delete("/{file_id}", status_code=204)
-async def delete_file(file_id: UUID, request: Request, user: User = Depends(current_user), db: AsyncSession = Depends(get_db)):
+async def delete_file(file_id: UUID, request: Request, user: User = Depends(require_scope("storage:delete")), db: AsyncSession = Depends(get_db)):
     await db.scalar(select(User).where(User.id == user.id).with_for_update())
     file, connection = await _file(db, user.id, file_id, True)
     if file.status != "active":

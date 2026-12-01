@@ -7,7 +7,7 @@ Coedit (branch `nexus-integration`, `docs/NEXUSCLOUD_CONTRACT.md`).
 | Area | NexusCloud has | Adopt from the study (as an idea, our own code) | Do not adopt |
 |---|---|---|---|
 | Data path | Presigned URLs, direct to the cloud; size checked at confirm | Nothing | Proxying bytes through the API, or holding files in memory |
-| Machine access | **Only 15-minute user tokens** | **API keys**: hashed, shown once, prefix, scopes, expiry, revoke, last used. Add per-key rate and size limits | One unlimited key scope without limits |
+| Machine access | **API keys** (added on `nexus-hardening`): hashed, shown once, scoped, expiring, revocable, rate-limited, audited | A per-key size limit | One unlimited key scope without limits |
 | Sharing | **None**; download URL fixed at 3600 s | Share records with revoke and a list of active links | Links with no expiry; tokens stored in clear; making the cloud object public |
 | Routing | One weighted score; no retry | A user-selectable policy (priority order, round-robin) and a pinned destination | An unlocked counter; per-request-only reservations (ours are in the database) |
 | Failover | **None.** A broken chosen provider fails the upload | Nothing: 9Drive has none either. Design our own: mark a connection unhealthy, let upload-request exclude it | |
@@ -43,7 +43,7 @@ Coedit (branch `nexus-integration`, `docs/NEXUSCLOUD_CONTRACT.md`).
 
 ## Suggested order
 
-1. Service credentials (scoped API keys). Without them no service can use NexusCloud unattended.
+1. ~~Service credentials (scoped API keys).~~ Added on `nexus-hardening`.
 2. The delete-retry answer.
 3. Connection health and failover.
 4. Share records with a chosen, capped expiry.
