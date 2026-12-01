@@ -79,7 +79,9 @@ in the scratch copy. Coedit itself was not changed.
 
 The Coedit cases were not run again after these changes. On 2026-12-01, `pip-audit` (`dnspython`,
 `pyasn1`) and `npm audit` (`react-router`) reported advisories for the locked versions; `dev`'s
-lock files gave the same counts.
+lock files gave the same counts. They were then upgraded (`dnspython` 2.9.2, `pyasn1` 0.6.5,
+`react-router` and `react-router-dom` 7.18.7); the runs in the table were repeated with the same
+results, and both audits reported none.
 
 ## Not verified without real clouds
 
