@@ -10,9 +10,9 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
-from sqlalchemy import select, text
+from sqlalchemy import text
 
-from app.api.v1.routes import auth, connections, files, quota, striped
+from app.api.v1.routes import admin, api_keys, auth, connections, files, quota, striped
 from app.core.config import settings
 from app.core.observability import init_sentry
 from app.core.client_ip import client_ip
@@ -21,7 +21,7 @@ from app.core import redis as shared_redis
 from app.core.security import parse_token
 from app.db.models import FileRecord
 from app.db.session import SessionLocal, engine
-from app.services.catalog import PLANS, PROVIDERS
+from app.services.catalog import PLANS, PROVIDERS, plan_for
 
 
 class JSONFormatter(logging.Formatter):
@@ -118,7 +118,7 @@ app.add_middleware(
 @app.exception_handler(HTTPException)
 async def http_error(request: Request, exc: HTTPException):
     codes = {400: "bad_request", 401: "unauthorized", 403: "forbidden", 404: "not_found", 409: "conflict", 422: "validation_error", 429: "rate_limited", 502: "provider_error"}
-    return JSONResponse({"error": {"code": codes.get(exc.status_code, "error"), "message": exc.detail, "request_id": getattr(request.state, "request_id", None)}}, status_code=exc.status_code)
+    return JSONResponse({"error": {"code": codes.get(exc.status_code, "error"), "message": exc.detail, "request_id": getattr(request.state, "request_id", None)}}, status_code=exc.status_code, headers=exc.headers)
 
 
 @app.exception_handler(RequestValidationError)
@@ -134,10 +134,12 @@ async def server_error(request: Request, exc: Exception):
 
 
 app.include_router(auth.router, prefix="/api/v1")
+app.include_router(api_keys.router, prefix="/api/v1")
 app.include_router(connections.router, prefix="/api/v1")
 app.include_router(files.router, prefix="/api/v1")
 app.include_router(striped.router, prefix="/api/v1")
 app.include_router(quota.router, prefix="/api/v1")
+app.include_router(admin.router, prefix="/api/v1")
 
 
 @app.get("/")
@@ -171,14 +173,14 @@ async def readyz():
 @app.get("/api/v1/providers")
 async def providers():
     return [
-        {"name": spec.name, "free_bytes": spec.free_bytes, "inverse_egress": spec.inverse_egress, "permanent": spec.permanent}
+        {"name": spec.name, "estimated": True, "free_bytes": spec.free_bytes, "inverse_egress": spec.inverse_egress, "permanent": spec.permanent}
         for spec in PROVIDERS.values()
     ]
 
 
 @app.get("/api/v1/plans")
 async def plans():
-    return [{"name": spec.name, "max_connections": spec.max_connections, "max_bytes": spec.max_bytes, "seats": spec.seats} for spec in PLANS.values()]
+    return [{"name": spec.name, "max_connections": spec.max_connections, "max_bytes": spec.max_bytes, "seats": spec.seats} for spec in map(plan_for, PLANS)]
 
 
 def _local_file(file_id: uuid.UUID) -> Path:

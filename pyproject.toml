@@ -47,3 +47,9 @@ asyncio_mode = "auto"
 timeout = 120
 pythonpath = ["."]
 markers = ["postgres: needs real PostgreSQL row locks"]
+
+[tool.ruff]
+# CI runs `uvx ruff@0.15.0 check .` with ruff's default rules (pyflakes and basic errors).
+target-version = "py312"
+extend-exclude = ["quota-engine"]  # older standalone service the API does not use
+

@@ -2,11 +2,12 @@ from typing import Literal
 
 import sentry_sdk
 
+from app.core.api_keys import KEY_PREFIX
 from app.core.config import settings
 
 _SCRUBBED = "[scrubbed]"
 _SENSITIVE_HEADERS = {"authorization", "cookie", "x-nc-csrf"}
-_SENSITIVE_MARKERS = ("nc_refresh=", "X-Amz-Signature")
+_SENSITIVE_MARKERS = ("nc_refresh=", "X-Amz-Signature", KEY_PREFIX)
 
 
 def _scrub_value(value):

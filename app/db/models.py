@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import false as sa_false, BigInteger, Boolean, DateTime, ForeignKey, Index, Integer, LargeBinary, String, Text, Uuid, UniqueConstraint
+from sqlalchemy import false as sa_false, BigInteger, Boolean, DateTime, ForeignKey, Index, Integer, JSON, LargeBinary, String, Uuid, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
@@ -50,7 +50,23 @@ class CloudConnection(Base):
     region: Mapped[str | None] = mapped_column(String(100))
     encrypted_creds: Mapped[bytes | None] = mapped_column(LargeBinary)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Health, kept by app.services.health.
+    failure_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    unhealthy_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error_code: Mapped[str | None] = mapped_column(String(40))
+    # Last measurement by app.services.reconcile; the recorded figure is NexusCloud's own at that moment.
+    measured_used_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    measured_recorded_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    measured_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Which cloud account this is, as a hash; set and used by app.services.guard.
+    backend_key: Mapped[str | None] = mapped_column(String(64), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+    @property
+    def healthy(self) -> bool:
+        from app.services.health import is_healthy
+        return is_healthy(self)
+
     files: Mapped[list[FileRecord]] = relationship(back_populates="connection")
 
 
@@ -114,6 +130,28 @@ class FileRecord(Base):
     )
 
 
+class BackendUsage(Base):
+    """Operations the free-tier guard counted for one cloud account in one calendar month (UTC).
+
+    No link to a user or connection: disconnecting or deleting an account must not reset a count.
+    """
+
+    __tablename__ = "backend_usage"
+    backend_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    period: Mapped[str] = mapped_column(String(7), primary_key=True)  # "2026-12"
+    provider: Mapped[str] = mapped_column(String(20))
+    write_ops: Mapped[int] = mapped_column(BigInteger, default=0)
+    read_ops: Mapped[int] = mapped_column(BigInteger, default=0)
+
+
+class BackendLock(Base):
+    """One row per cloud account. Writing to it makes admissions for that account take turns."""
+
+    __tablename__ = "backend_locks"
+    backend_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    version: Mapped[int] = mapped_column(BigInteger, default=0)
+
+
 class RefreshSession(Base):
     __tablename__ = "refresh_sessions"
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=new_id)
@@ -143,6 +181,23 @@ class PasswordReset(Base):
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class ApiKey(Base):
+    """A long-lived credential for services. Only the SHA-256 of the key is kept."""
+
+    __tablename__ = "api_keys"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=new_id)
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    prefix: Mapped[str] = mapped_column(String(16))  # shown in lists to tell keys apart
+    key_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    scopes: Mapped[list[str]] = mapped_column(JSON)
+    rate_limit_per_minute: Mapped[int] = mapped_column(Integer)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
 class AuditLog(Base):
     __tablename__ = "audit_logs"
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=new_id)
@@ -151,4 +206,6 @@ class AuditLog(Base):
     resource_id: Mapped[str | None] = mapped_column(String(255))
     ip_address: Mapped[str | None] = mapped_column(String(45))
     user_agent: Mapped[str | None] = mapped_column(String(512))
+    # The API key that did it; empty when a signed-in person did.
+    api_key_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)

@@ -324,7 +324,7 @@ export function RouterLight() {
           />
           <div className="p-5">
             <p className="text-xs text-[#68768A] leading-relaxed mb-4">
-              When an upload request arrives, the NexusCloud Smart Router calculates an overall fitness score <span className="font-mono text-[#142B4A] font-semibold">S ∈ [0, 1]</span> for every connected cloud using the deterministic weighted formula below. The highest scoring cloud receives the presigned upload URL.
+              When an upload request arrives, the NexusCloud Smart Router calculates an overall fitness score <span className="font-mono text-[#142B4A] font-semibold">S ∈ [0, 1]</span> for every connected cloud using the deterministic weighted formula below. The highest scoring cloud receives the presigned upload URL. If the operator has turned on the free-tier guard, the order is different: listed providers come first (R2, B2 and GCS ahead of the rest), then the most free headroom, and the score only breaks ties.
             </p>
 
             <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">

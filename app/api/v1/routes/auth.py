@@ -5,20 +5,20 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.deps import audit, current_user
 from app.core.security import DUMMY_PASSWORD_HASH, digest_token, hash_password_async, parse_token, verify_password_async
-from app.db.models import AccessRevocation, AuditLog, CloudConnection, FileManifest, FileRecord, PasswordReset, Quota, RefreshSession, User
+from app.db.models import AccessRevocation, ApiKey, AuditLog, CloudConnection, FileManifest, FileRecord, PasswordReset, Quota, RefreshSession, User
 from app.db.session import get_db
 from app.schemas import AuditOut, ChangePasswordIn, DeleteAccountIn, EmailIn, LoginIn, PlanIn, PreferencesIn, RegisterIn, ResetIn, TokenOut, UserOut
 from app.services.auth import (
     REFRESH_COOKIE, clear_refresh_cookie, create_reset, create_tokens, revoke_sessions, send_reset_email, set_refresh_cookie,
 )
-from app.services.catalog import PLANS
+from app.services.catalog import plan_for
 from app.services.quota import BLOCKING_FILE_STATUSES, invalidate_quota
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -146,6 +146,8 @@ async def reset_password(body: ResetIn, request: Request, response: Response, db
     reset.used_at = datetime.now(timezone.utc)
     user.password_hash = await hash_password_async(body.new_password)
     await revoke_sessions(db, user, "password")
+    # A reset is how a taken-over account is recovered, so keys made meanwhile must not survive it.
+    await db.execute(update(ApiKey).where(ApiKey.user_id == user.id, ApiKey.revoked_at.is_(None)).values(revoked_at=reset.used_at))
     audit(db, request, user.id, "PASSWORD_RESET")
     await db.commit()
     clear_refresh_cookie(response)
@@ -167,7 +169,7 @@ async def change_password(body: ChangePasswordIn, request: Request, response: Re
 @router.post("/plan", response_model=UserOut)
 async def set_plan(body: PlanIn, request: Request, user: User = Depends(current_user), db: AsyncSession = Depends(get_db)):
     user = await db.scalar(select(User).where(User.id == user.id).with_for_update())
-    target = PLANS[body.plan]
+    target = plan_for(body.plan)
     if body.plan not in ("free", user.plan):
         raise HTTPException(403, "Paid upgrades require a verified billing integration")
     count = await db.scalar(select(func.count()).select_from(CloudConnection).where(CloudConnection.user_id == user.id, CloudConnection.is_active.is_(True)))
@@ -210,7 +212,7 @@ async def delete_account(body: DeleteAccountIn, user: User = Depends(current_use
     if remaining:
         raise HTTPException(409, "Delete your files or wait for pending upload cleanup before deleting the account")
     # Explicit child deletes keep this portable to databases without enforced FK cascades.
-    for model in (FileRecord, FileManifest, CloudConnection, AuditLog, Quota, RefreshSession, AccessRevocation, PasswordReset):
+    for model in (FileRecord, FileManifest, CloudConnection, ApiKey, AuditLog, Quota, RefreshSession, AccessRevocation, PasswordReset):
         await db.execute(delete(model).where(model.user_id == user.id))
     await db.delete(user)
     await db.commit()

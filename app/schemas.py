@@ -4,6 +4,8 @@ from typing import Any, Literal
 from uuid import UUID
 from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 
+from app.core.api_keys import Scope
+
 
 class RegisterIn(BaseModel):
     first_name: str = Field(min_length=1, max_length=50)
@@ -114,6 +116,9 @@ class ConnectionOut(BaseModel):
     bucket_name: str
     region: str | None
     is_active: bool
+    healthy: bool = True
+    unhealthy_until: datetime | None = None
+    last_error_code: str | None = None
     created_at: datetime
 
 
@@ -128,6 +133,11 @@ class UploadIn(BaseModel):
         if "/" in value or "\\" in value or any(ord(c) < 32 for c in value):
             raise ValueError("Filename may not contain paths or control characters")
         return value
+
+
+class CancelUploadIn(BaseModel):
+    # Say this when the provider refused or failed the PUT, so the next upload goes elsewhere.
+    reason: Literal["provider_rejected_upload"] | None = None
 
 
 class UploadOut(BaseModel):
@@ -207,6 +217,30 @@ class SignedChunkOut(BaseModel):
     expires_in_seconds: int
 
 
+class ApiKeyIn(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    scopes: list[Scope] = Field(min_length=1, max_length=10)
+    expires_in_days: int = Field(ge=1, le=365)  # required: a key always expires
+    rate_limit_per_minute: int = Field(default=600, ge=1, le=6000)
+
+
+class ApiKeyOut(BaseModel):
+    model_config = {"from_attributes": True}
+    id: UUID
+    name: str
+    prefix: str
+    scopes: list[str]
+    rate_limit_per_minute: int
+    expires_at: datetime
+    last_used_at: datetime | None
+    revoked_at: datetime | None
+    created_at: datetime
+
+
+class ApiKeyCreatedOut(ApiKeyOut):
+    key: str  # in this one response only
+
+
 class AuditOut(BaseModel):
     model_config = {"from_attributes": True}
     id: UUID
@@ -214,6 +248,7 @@ class AuditOut(BaseModel):
     resource_id: str | None
     ip_address: str | None
     user_agent: str | None
+    api_key_id: UUID | None = None
     created_at: datetime
 
 
@@ -241,6 +276,7 @@ class RouteCandidateOut(BaseModel):
     provider: str
     display_name: str
     free_bytes: int
+    healthy: bool = True
     eligible: bool
     score: float | None
     components: RouteComponents | None
@@ -248,8 +284,9 @@ class RouteCandidateOut(BaseModel):
 
 class RoutePreviewOut(BaseModel):
     size_bytes: int
+    estimated: bool = Field(default=True, description="Free space and ranking use estimates.")
     selected_connection_id: UUID | None
-    blocked_reason: Literal["no_connections", "plan_limit", "no_single_cloud", "insufficient_quota"] | None
+    blocked_reason: Literal["no_connections", "plan_limit", "no_single_cloud", "insufficient_quota", "no_healthy_connection", "free_tier_cap"] | None
     message: str | None
     weights: RouteWeights
     candidates: list[RouteCandidateOut]
@@ -259,18 +296,64 @@ class QuotaConnectionOut(BaseModel):
     connection_id: UUID
     provider: str
     display_name: str
-    used_bytes: int
+    used_bytes: int = Field(description="Bytes NexusCloud's records hold on this connection.")
     reserved_bytes: int
-    limit_bytes: int
-    free_bytes: int
+    limit_bytes: int = Field(description="Estimate: the provider's published free-tier size, not a figure from the account.")
+    free_bytes: int = Field(description="Estimate: limit_bytes minus NexusCloud's records and reservations.")
+    measured_used_bytes: int | None = Field(default=None, description="Last measured size of this user's objects on the provider. Empty if never measured.")
+    unrecorded_bytes: int | None = Field(default=None, description="measured_used_bytes minus what the records said at that moment.")
+    last_reconciled_at: datetime | None = None
 
 
 class QuotaSummaryOut(BaseModel):
-    total_used_bytes: int
-    total_free_bytes: int
-    total_limit_bytes: int
-    usage_percentage: float
+    estimated: bool = Field(default=True, description="Always true: limits and free space are not read from any provider.")
+    basis: str = ""
+    total_used_bytes: int = Field(description="From NexusCloud's records.")
+    total_free_bytes: int = Field(description="Estimate.")
+    total_limit_bytes: int = Field(description="Estimate: published free-tier sizes, capped by the plan.")
+    usage_percentage: float = Field(description="Estimate: used over the estimated limit.")
     total_reserved_bytes: int = 0
     plan: str | None = None
     plan_limit_bytes: int | None = None
     by_connection: list[QuotaConnectionOut]
+
+
+class CapOut(BaseModel):
+    limit: int
+    margin: int
+    cap: int
+
+
+class ConfiguredBackendOut(BaseModel):
+    provider: str
+    stored_bytes: CapOut | None
+    write_ops: CapOut | None
+    read_ops: CapOut | None
+
+
+class UsageAgainstCapOut(BaseModel):
+    used: int = Field(description="Estimate from NexusCloud's own records or counts.")
+    limit: int | None = Field(description="The provider limit as written in the limits file; empty if unlimited.")
+    margin: int | None
+    cap: int | None
+    remaining: int | None
+
+
+class BackendUsageOut(BaseModel):
+    backend: str = Field(description="Start of a hash that tells accounts apart.")
+    provider: str
+    listed: bool = Field(description="Whether the limits file has a table for this provider.")
+    connections: int
+    stored_bytes: UsageAgainstCapOut
+    write_ops: UsageAgainstCapOut
+    read_ops: UsageAgainstCapOut
+
+
+class BackendReportOut(BaseModel):
+    estimated: bool = Field(default=True, description="Every usage figure here is an estimate.")
+    basis: str
+    guard_enabled: bool
+    period: str = Field(description="The UTC calendar month the operation counts belong to.")
+    unlisted_providers: Literal["refuse", "allow"] | None
+    configured: list[ConfiguredBackendOut]
+    backends: list[BackendUsageOut]

@@ -30,7 +30,27 @@ This file is the implementation contract for the Kimi frontend agent. Source req
 
 `User`: `{id,first_name,last_name,email,plan,created_at}`. Plans: `free`, `starter`, `pro`, `team`. Password minimum is 8 characters and maximum is 72 UTF-8 bytes. `Tokens`: `{access_token,token_type:"bearer",expires_in}`. The refresh token is never in a JSON body: it travels only in the `nc_refresh` cookie (HttpOnly, SameSite=Strict, Path=`/api/v1/auth`). Access expires in 15 minutes (use `expires_in`, in seconds, rather than hard-coding it), refresh in 7 days. Keep the access token in memory only; after a page reload restore the session with `POST /auth/refresh`. Browser requests must use `credentials: "include"`, and the SPA and API must be same-site (for example `localhost` for both) for the Strict cookie to be sent; CORS allows credentials and the `X-NC-CSRF` header for configured origins. Serialize refresh across tabs (Web Locks `nc-refresh`) because every refresh rotates the token. On a 401, perform a single coordinated refresh attempt and retry the original request once; otherwise clear auth and navigate to login. Do not put access or refresh tokens in URLs or web storage.
 
-`AuditLog`: `{id,action,resource_id,ip_address,user_agent,created_at}`. The reset URL sent by email should navigate to `/reset-password?token=...&email=...`. Password recovery needs SMTP configuration on the backend; if SMTP is not configured in development, the generic endpoint response still appears but no mail is sent.
+`AuditLog`: `{id,action,resource_id,ip_address,user_agent,api_key_id,created_at}`. The reset URL sent by email should navigate to `/reset-password?token=...&email=...`. Password recovery needs SMTP configuration on the backend; if SMTP is not configured in development, the generic endpoint response still appears but no mail is sent.
+
+## API keys (service access)
+
+For programs that cannot sign in as a person. Send a key exactly like a token: `Authorization: Bearer nct_…`. Keys are accepted in that header only.
+
+| Method | Path | Request | Success |
+|---|---|---|---|
+| POST | `/api-keys` | Login token + `{name,scopes,expires_in_days,rate_limit_per_minute?}` | 201 `ApiKey` plus `key`, **returned this once**; 409 at 20 active keys |
+| GET | `/api-keys` | Login token | 200 `ApiKey[]`, newest first, revoked and expired included; never the key |
+| DELETE | `/api-keys/{id}` | Login token | 204 (also if already revoked); 404 if not yours |
+
+`ApiKey`: `{id,name,prefix,scopes,rate_limit_per_minute,expires_at,last_used_at,revoked_at,created_at}`. `expires_in_days` is required, 1 to 365. `rate_limit_per_minute` is 1 to 6000, default 600, counted per key in fixed one-minute windows (429 with `Retry-After: 60`). `last_used_at` is accurate to about a minute.
+
+| Scope | Allows |
+|---|---|
+| `storage:read` | `GET /files`, `GET /files/download/{id}`, `GET /quota/summary`, `POST /files/route-preview` |
+| `storage:write` | `POST /files/upload-request`, `confirm-upload`, `cancel-upload` |
+| `storage:delete` | `DELETE /files/{id}` |
+
+Everything else, including connections, account routes, key management and the striped-file routes, takes a login token only and answers 401 to a key. A key without the needed scope gets 403. Unknown, expired and revoked keys all get the same 401. Only a SHA-256 of each key is stored. `AuditLog` entries carry `api_key_id` when a key did the action; key creation, revocation and scope denials are logged. **A password reset revokes all of the account's keys. A password change and logout do not.**
 
 ## Provider connections
 
@@ -57,7 +77,7 @@ This file is the implementation contract for the Kimi frontend agent. Source req
 }
 ```
 
-`Connection`: `{id,provider,display_name,bucket_name,region,is_active,created_at}`. Credentials are never returned. Provider values: `aws`, `azure`, `gcp`, `r2`, `b2`, `oracle`, `ibm`. Credential forms:
+`Connection`: `{id,provider,display_name,bucket_name,region,is_active,healthy,unhealthy_until,last_error_code,created_at}`. Credentials are never returned. Provider values: `aws`, `azure`, `gcp`, `r2`, `b2`, `oracle`, `ibm`. Credential forms:
 
 | Provider | `credentials` keys | `region` |
 |---|---|---|
@@ -78,15 +98,15 @@ The backend does not accept custom endpoints. Connection creation checks provide
 | POST | `/files/route-preview` | Bearer + `{size_bytes}` | 200 `RoutePreview` (read-only; reserves nothing, issues no URL) |
 | POST | `/files/upload-request` | Bearer + `{original_name,size_bytes,mime_type}` | 200 `UploadTicket` |
 | POST | `/files/confirm-upload/{file_id}` | Bearer | 200 `File` |
-| POST | `/files/cancel-upload/{file_id}` | Bearer | 204; releases a pending reservation; 409 if not pending |
+| POST | `/files/cancel-upload/{file_id}` | Bearer; optional `{reason:"provider_rejected_upload"}` | 204; releases a pending reservation; 409 if not pending |
 | GET | `/files` | Bearer | 200 `File[]` (active only) |
 | GET | `/files/download/{file_id}` | Bearer | 200 `{download_url,expires_in_seconds:3600}` |
-| DELETE | `/files/{file_id}` | Bearer | 204 |
+| DELETE | `/files/{file_id}` | Bearer | 204 once the object is gone (also on a repeat); 502 while it may still exist, safe to retry; 404 if unknown, not yours or never uploaded |
 | GET | `/quota/summary` | Bearer | 200 `QuotaSummary` |
 
 `UploadTicket`: `{file_id,provider,bucket_name,upload_url,expires_at,required_headers,connection_id}`. Upload URL expires in at most 15 minutes. `File`: `{id,original_name,size_bytes,mime_type,status,uploaded_at,connection_id,provider}`.
 
-`RoutePreview`: `{size_bytes,selected_connection_id,blocked_reason,message,weights:{capacity,egress,permanence,fit},candidates:[{connection_id,provider,display_name,free_bytes,eligible,score,components}]}`. It runs the same placement code as `upload-request` against current usage. `blocked_reason` is `null` or one of `no_connections`, `plan_limit`, `no_single_cloud`, `insufficient_quota`; `message` is then the exact text `upload-request` would return with HTTP 400. Candidates are ranked by score (ineligible last). `components` are the weighted contributions and sum to `score`; they are `null` for ineligible candidates. A later `upload-request` can choose differently if usage changes in between. Upload request accepts a file from 1 byte through 5 GiB; filenames cannot contain path separators or control characters.
+`RoutePreview`: `{size_bytes,selected_connection_id,blocked_reason,message,weights:{capacity,egress,permanence,fit},candidates:[{connection_id,provider,display_name,free_bytes,healthy,eligible,score,components}]}`. It runs the same placement code as `upload-request` against current usage. `blocked_reason` is `null` or one of `no_connections`, `plan_limit`, `no_single_cloud`, `insufficient_quota`, `no_healthy_connection`, `free_tier_cap`; `message` is then the exact text `upload-request` would return, with HTTP 400, or 503 and `Retry-After` for `no_healthy_connection`. For `free_tier_cap` (see [Free-tier guard](#free-tier-guard)) the message names the caps. Candidates are ranked by `free_bytes`, the headroom estimate; `score` orders only equal headroom (ineligible last). `components` are the weighted contributions and sum to `score`; they are `null` for ineligible candidates. A later `upload-request` can choose differently if usage changes in between. Upload request accepts a file from 1 byte through 5 GiB; filenames cannot contain path separators or control characters.
 
 Upload flow:
 
@@ -120,7 +140,31 @@ For download, call `/files/download/{id}` and navigate to or fetch `download_url
 
 `QuotaSummary` also carries `total_reserved_bytes` (pending upload reservations), `plan` and `plan_limit_bytes` (`null` when the plan has no byte cap).
 
+**Every limit and free-space figure is an estimate.** The reply says so: `estimated: true` and `basis`. `route-preview` and `/providers` carry `estimated: true` too. Where the provider code can list (AWS, R2, B2, IBM), a worker task every 6 hours adds up the objects under the user's own prefix. Each `by_connection` entry then has `measured_used_bytes`, `unrecorded_bytes` (measured minus recorded at that moment) and `last_reconciled_at`; all three are `null` before the first measurement and for Azure, GCS and Oracle. A failed measurement keeps the earlier one, so read the timestamp. The measurement does not change the estimate: it cannot see other data in the bucket, and no provider reports the rest of a free tier.
+
 The connection capacity figures are provider free-tier estimates, not live cloud billing balances. Pending uploads reserve capacity. A plan may lower the total usable limit below the sum of connected clouds.
+
+### Failover and connection health
+
+Uploads go to a **healthy** connection with enough estimated room. With the free-tier guard off, the highest score wins. With it on, only connections within every cap can be chosen: listed R2, B2 and GCS come first, then other listed providers, then unlisted ones (only if the limits file allows them); within a group the most free headroom wins and the score breaks ties. `route-preview` lists candidates in that order, so with the guard on a candidate can rank above one with a higher `score`. If the chosen connection cannot issue an upload URL, the next is tried in the same request.
+
+A presigned URL is made without contacting the provider, so NexusCloud often learns of a broken bucket only afterwards. **If the PUT fails, call `cancel-upload` with `{"reason":"provider_rejected_upload"}` and ask for a new upload**: the failed connection is then left out. A cancel without a reason makes NexusCloud check the connection itself (5 s limit); that check does not catch a fault that affects only writing.
+
+A connection is also marked when a confirm, download-URL or delete call to its provider fails. It is left out of new uploads for 30 s, then 60, 120 and so on up to 900 s, and is then tried again. Only a confirmed upload clears the count. Downloads and deletes are never blocked by it. With one connection, a single failure therefore means 503 for new uploads until the wait ends. Striped uploads skip unhealthy connections but do not mark them.
+
+## Free-tier guard
+
+Off unless the operator sets `BACKEND_LIMITS_FILE` ([template](../config/backend-limits.example.toml), [runbook](BACKEND_RUNBOOK.md#free-tier-guard)). **All of its figures are estimates.** When on:
+
+- An upload is refused with HTTP 400, `Free-tier guard (estimate): …` and the caps by name, if no allowed connection can take its bytes, one write-class operation and two read-class operations without passing a cap. A capped connection is skipped like any other that cannot hold the file; it is not marked unhealthy. A striped upload is checked as a whole, and each chunk upload URL is checked again (400).
+- `free_bytes` in `route-preview` and `quota/summary` is never more than the caps leave.
+- Downloads and deletes are never refused.
+
+| Method | Path | Request | Success |
+|---|---|---|---|
+| GET | `/admin/backends` | Login token of a user listed in `ADMIN_USER_IDS` | 200 `BackendReport`: usage against caps per backend for the current UTC month; 403 for anyone else; 401 for an API key |
+
+`BackendReport`: `{estimated:true,basis,guard_enabled,period,unlisted_providers,configured[],backends[]}`. Each backend is `{backend,provider,listed,connections,stored_bytes,write_ops,read_ops}`, and each of the last three is `{used,limit,margin,cap,remaining}` (the last four are `null` for unlimited). It names no user, bucket or account.
 
 ## Frontend pages and behaviors
 
@@ -139,7 +183,7 @@ Use the PRD dual-shell design: public shell for Landing, Login, Register, Forgot
 | Account Security | Login/activity history via audit logs, logout; label unsupported controls clearly |
 | Help | Static setup/CORS and credential guides, links to service health |
 
-Do not invent live analytics, bandwidth benchmarks, AI insights, 2FA, API keys, session management, team membership, file splitting, paid checkout or billing status. They appear as later-phase ideas in the PRD but have no API contract yet. Hide or label them as unavailable; never show fake values.
+Do not invent live analytics, bandwidth benchmarks, AI insights, 2FA, session management, team membership, file splitting, paid checkout or billing status. They appear as later-phase ideas in the PRD but have no API contract yet. Hide or label them as unavailable; never show fake values.
 
 ## Health and development
 

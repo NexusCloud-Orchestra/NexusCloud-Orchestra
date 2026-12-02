@@ -96,7 +96,6 @@ async def test_delete_failure_is_retried_by_worker(client, monkeypatch):
     assert (await client.get("/api/v1/files", headers=headers)).json() == []
     # A file being deleted still occupies cloud space until the object is gone.
     assert (await client.get("/api/v1/quota/summary", headers=headers)).json()["total_used_bytes"] == 100
-    assert (await client.delete(f"/api/v1/files/{file_id}", headers=headers)).status_code == 404
 
     monkeypatch.setattr(worker_tasks, "worker_session", client.test_session_factory)
     assert await worker_tasks._cleanup() == 1

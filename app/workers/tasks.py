@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 from typing import Awaitable, Callable, TypeVar
 
@@ -10,8 +11,11 @@ from app.core.security import decrypt_credentials
 from app.db.models import (
     AccessRevocation, CloudConnection, FileManifest, FileRecord, PasswordReset, Quota, RefreshSession, User,
 )
+from app.services import guard
 from app.services.providers import provider_for
 from app.services.quota import invalidate_quota
+from app.services.reconcile import reconcile_usage
+from app.services.sweeper import sweep
 from app.workers.celery_app import celery_app
 from app.workers.db import worker_session
 
@@ -120,7 +124,9 @@ async def _cleanup():
             if connection and connection.encrypted_creds:
                 provider = provider_for(connection.provider)
                 credentials = decrypt_credentials(connection.encrypted_creds)
-                if await provider.exists(connection, credentials, file.object_key, file.id):
+                present = await provider.exists(connection, credentials, file.object_key, file.id)
+                await guard.record_in(worker_session, connection, reads=1)
+                if present:
                     await provider.delete(connection, credentials, file.object_key, file.id)
             deleted = True
         except Exception:
@@ -176,3 +182,22 @@ def purge_expired_tokens():
 @celery_app.task(name="app.workers.tasks.cleanup_expired_uploads")
 def cleanup_expired_uploads():
     return run_task(_cleanup)
+
+
+async def _sweep_orphans():
+    return asdict(await sweep(worker_session))
+
+
+@celery_app.task(name="app.workers.tasks.sweep_orphaned_objects")
+def sweep_orphaned_objects():
+    return run_task(_sweep_orphans)
+
+
+async def _reconcile_usage():
+    return asdict(await reconcile_usage(worker_session))
+
+
+@celery_app.task(name="app.workers.tasks.reconcile_provider_usage")
+def reconcile_provider_usage():
+    return run_task(_reconcile_usage)
+

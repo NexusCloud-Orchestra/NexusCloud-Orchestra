@@ -5,6 +5,7 @@ import asyncio
 import json
 import re
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 
@@ -20,8 +21,23 @@ from app.core.security import issue_token
 from app.services.client_cache import client_key, provider_clients
 
 
+@dataclass(frozen=True)
+class StoredObject:
+    key: str
+    size: int
+    last_modified: datetime
+
+
+class ListingUnsupported(Exception):
+    """This provider class cannot list objects."""
+
+
 class StorageProvider(ABC):
     required: tuple[str, ...] = ()
+
+    async def list_objects(self, connection, credentials: dict, prefix: str) -> list[StoredObject]:
+        """Every object under `prefix`. Only the S3-compatible providers implement this."""
+        raise ListingUnsupported
 
     def validate(self, credentials: dict[str, str]) -> None:
         missing = [key for key in self.required if not credentials.get(key)]
@@ -75,6 +91,17 @@ class S3Provider(StorageProvider):
 
     async def verify_connection(self, connection, credentials):
         await asyncio.to_thread((await self.client(connection, credentials)).head_bucket, Bucket=connection.bucket_name)
+
+    async def list_objects(self, connection, credentials, prefix):
+        client = await self.client(connection, credentials)
+        found: list[StoredObject] = []
+        params = {"Bucket": connection.bucket_name, "Prefix": prefix}
+        while True:
+            page = await asyncio.to_thread(client.list_objects_v2, **params)
+            found.extend(StoredObject(item["Key"], item["Size"], item["LastModified"]) for item in page.get("Contents", []))
+            if not page.get("IsTruncated"):
+                return found
+            params["ContinuationToken"] = page["NextContinuationToken"]
 
     async def upload_url(self, connection, credentials, object_key, mime_type, file_id):
         url = await asyncio.to_thread(
