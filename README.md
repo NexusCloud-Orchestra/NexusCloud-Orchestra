@@ -244,6 +244,7 @@ FREE_PLAN_MAX_BYTES=42949672960   # 40 GiB, written in bytes
 | 🔴 | **Mahibala** | Cloud SDKs · File Operations · Connections UI |
 | 🟡 | **Lenin** | Quota Engine · Background Workers · Files UI |
 | 🟡 | **Kavii** | API Polish · Oracle & B2 Providers · Auth UI |
+| | **Arunprasath** | Frontend · Landing Page · Theming |
 
 *Sri Shakthi Institute of Engineering and Technology, Coimbatore — B.Tech IT, Batch 2028*
 
